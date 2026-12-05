@@ -1,0 +1,397 @@
+/* ==========================================================
+   NBA 3-2-1 Draft Lottery — front-end
+   All lottery rules live in the Python backend (functions.py). This file only
+   renders what the API returns, so there is a single source of truth.
+   ========================================================== */
+'use strict';
+
+/* ── State ─────────────────────────────────────────────── */
+let teams = [];              // editable standings: [{ team, conf, wins, order }]
+let loser7v8 = {};
+let draftHistory = [];       // [{ year, picks: { team: pickNum } }]
+let view = null;             // latest /api/pool response
+let lastResult = null;
+let lastYear = null;
+let tabbing = false;         // true while the user is tabbing through win inputs
+let poolReq = 0, histReq = 0; // latest-request-wins guards
+
+const STORE_KEY = 'draftlottery.history.v1';
+
+const $  = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const drawYear = () => new Date().getFullYear() + 1;
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? undefined
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+/* ── History persistence (fails quietly if storage is blocked) ── */
+function loadHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
+    if (Array.isArray(raw)) draftHistory = raw;
+  } catch { /* ignore */ }
+}
+function saveHistory() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(draftHistory)); } catch { /* ignore */ }
+}
+
+/* ── Init / update ─────────────────────────────────────── */
+async function resetToDefaults() {
+  try {
+    const d = await api('/api/defaults');
+    teams = d.teams;
+    loser7v8 = d.loser_7v8;
+    await update();
+  } catch (err) { showPoolError(err); }
+}
+
+/** Ask the backend for the current pool; render only if this is still the latest request. */
+async function update() {
+  const id = ++poolReq;
+  try {
+    const data = await api('/api/pool', { teams, loser_7v8: loser7v8 });
+    if (id !== poolReq) return;
+    view = data;
+    loser7v8 = data.loser_7v8;               // backend resolves a stale 7v8 pick
+    renderStandings();
+    renderPool();
+  } catch (err) {
+    if (id === poolReq) showPoolError(err);
+  }
+}
+
+function showPoolError(err) {
+  console.error(err);
+  $('#pool-meta').textContent = `Could not load the lottery pool: ${err.message}`;
+}
+
+/* ── Tabs ──────────────────────────────────────────────── */
+function switchTab(id) {
+  $$('.tab').forEach((b) => {
+    const on = b.dataset.tab === id;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on);
+  });
+  $$('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + id));
+  $('.main-scroll').scrollTop = 0;
+}
+
+/* ── Badges ────────────────────────────────────────────── */
+const badgeKey = (e) => (e.status === 'lottery' ? (e.zone === 'relegation' ? 'rel' : 'mid') : e.status);
+const BADGES = {
+  playoff:          ['',             'tag-mute', 'Playoff'],
+  playin_winner:    ['z-winner',     'tag-mute', 'Play-in ✓'],
+  playin_7_8_loser: ['z-playin',     'tag-ink',  '7v8 loser · 1'],
+  playin_9_10:      ['z-playin',     'tag-ink',  'Play-in · 2'],
+  mid:              ['z-mid',        'tag-blue', 'Lottery · 3'],
+  rel:              ['z-relegation', 'tag-red',  'Relegation · 2'],
+};
+
+/* ── Standings (rendered from the backend's seeded list) ── */
+function renderStandings() {
+  const parts = [];
+
+  for (const conf of ['E', 'W']) {
+    const ranked = view.enriched.filter((t) => t.conf === conf).sort((a, b) => a.seed - b.seed);
+    parts.push(`<div class="conf-head conf-${conf}"><span class="conf-dot"></span>
+      <span class="conf-label">${conf === 'E' ? 'Eastern' : 'Western'}</span><div class="conf-rule"></div></div>`);
+
+    const opts = ranked.filter((t) => t.seed === 7 || t.seed === 8).map((t) =>
+      `<option value="${esc(t.team)}" ${loser7v8[conf] === t.team ? 'selected' : ''}>${esc(t.team)}</option>`).join('');
+    if (opts) {
+      parts.push(`<div class="loser-wrap"><span>7v8 play-in loser</span>
+        <select class="loser-sel" data-conf="${conf}" aria-label="${conf === 'E' ? 'Eastern' : 'Western'} 7v8 play-in loser">${opts}</select></div>`);
+    }
+
+    const groups = [];                      // consecutive equal-win teams
+    for (const t of ranked) {
+      const last = groups[groups.length - 1];
+      if (last && last[0].wins === t.wins) last.push(t); else groups.push([t]);
+    }
+    for (const g of groups) {
+      if (g.length > 1) {
+        parts.push(`<div class="tie-group"><div class="tie-banner">Tied at ${g[0].wins}W <span>drag or use arrows · top = better seed</span></div>`);
+        g.forEach((t, i) => parts.push(teamRow(t, true, i, g.length)));
+        parts.push('</div>');
+      } else {
+        parts.push(teamRow(g[0], false));
+      }
+    }
+  }
+  standings.innerHTML = parts.join('');
+}
+
+function teamRow(t, tied, idx = 0, len = 0) {
+  const b = BADGES[badgeKey(t)];
+  const name = esc(t.team);
+  const mv = tied ? `<span class="mv">
+      <button type="button" data-move="-1" data-team="${name}" aria-label="Move ${name} up" ${idx === 0 ? 'disabled' : ''}>▲</button>
+      <button type="button" data-move="1" data-team="${name}" aria-label="Move ${name} down" ${idx === len - 1 ? 'disabled' : ''}>▼</button></span>` : '';
+  return `<div class="team-row ${b[0]}${tied ? ' draggable' : ''}" ${tied ? 'draggable="true"' : ''} data-team="${name}">
+    ${mv}
+    <span class="tr-rank">${t.seed}</span>
+    <span class="tr-name" title="${name}">${name}</span>
+    <div class="tr-wins">
+      <input class="wins-input" type="number" inputmode="numeric" min="0" max="82" value="${t.wins}" data-team="${name}" aria-label="${name} wins">
+      <span class="tr-wins-label">W</span>
+    </div>
+    <span class="tr-losses">${82 - t.wins}L</span>
+    <div><span class="tag ${b[1]}">${b[2]}</span></div>
+  </div>`;
+}
+
+/* ── Standings events (delegated) ──────────────────────── */
+const standings = $('#standings-body');
+const teamByName = (name) => teams.find((x) => x.team === name);
+
+standings.addEventListener('keydown', (e) => {
+  if (!e.target.matches('.wins-input')) return;
+  if (e.key === 'Enter') e.target.blur();
+  tabbing = e.key === 'Tab' && !e.shiftKey;
+});
+
+standings.addEventListener('change', async (e) => {
+  if (e.target.matches('.wins-input')) {
+    const t = teamByName(e.target.dataset.team);
+    if (!t) return;
+    // remember where Tab was heading: the re-render replaces every input
+    const inputs = $$('.wins-input', standings);
+    const next = tabbing ? inputs[inputs.indexOf(e.target) + 1]?.dataset.team : null;
+    tabbing = false;
+    t.wins = Math.max(0, Math.min(82, Math.round(+e.target.value) || 0));
+    await update();
+    if (next && document.activeElement === document.body) {
+      $$('.wins-input', standings).find((i) => i.dataset.team === next)?.focus();
+    }
+  } else if (e.target.matches('.loser-sel')) {
+    loser7v8[e.target.dataset.conf] = e.target.value;
+    update();
+  }
+});
+
+function applyGroupOrder(names) {
+  names.forEach((name, i) => { const t = teamByName(name); if (t) t.order = i; });
+  update();
+}
+
+standings.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-move]');
+  if (!btn || btn.disabled) return;
+  const names = $$('.team-row', btn.closest('.tie-group')).map((r) => r.dataset.team);
+  const i = names.indexOf(btn.dataset.team);
+  const j = i + +btn.dataset.move;
+  if (j < 0 || j >= names.length) return;
+  [names[i], names[j]] = [names[j], names[i]];
+  applyGroupOrder(names);
+});
+
+let dragSrc = null;
+const clearDragOver = () => $$('.drag-over', standings).forEach((r) => r.classList.remove('drag-over'));
+
+standings.addEventListener('dragstart', (e) => {
+  const row = e.target.closest('.team-row.draggable'); if (!row) return;
+  dragSrc = row; row.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', row.dataset.team);
+});
+standings.addEventListener('dragend', () => { dragSrc?.classList.remove('dragging'); dragSrc = null; clearDragOver(); });
+standings.addEventListener('dragover', (e) => {
+  const row = e.target.closest('.team-row.draggable');
+  if (!row || !dragSrc || row === dragSrc || row.closest('.tie-group') !== dragSrc.closest('.tie-group')) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  if (!row.classList.contains('drag-over')) { clearDragOver(); row.classList.add('drag-over'); }
+});
+standings.addEventListener('drop', (e) => {
+  const row = e.target.closest('.team-row.draggable');
+  if (!row || !dragSrc || row === dragSrc) return;
+  const group = dragSrc.closest('.tie-group');
+  if (row.closest('.tie-group') !== group) return;
+  e.preventDefault();
+  const names = $$('.team-row', group).map((r) => r.dataset.team);
+  names.splice(names.indexOf(dragSrc.dataset.team), 1);
+  names.splice(names.indexOf(row.dataset.team), 0, dragSrc.dataset.team);
+  applyGroupOrder(names);
+});
+
+$('#btn-reset').addEventListener('click', resetToDefaults);
+
+/* ── Pool ──────────────────────────────────────────────── */
+const ZONES = {
+  mid:        { label: 'Mid · 3 balls',        head: 'zh-mid',        c: 'c-mid',        tag: 'tag-blue', short: 'Mid' },
+  relegation: { label: 'Relegation · 2 balls', head: 'zh-relegation', c: 'c-relegation', tag: 'tag-red',  short: 'Relegation' },
+  playin:     { label: 'Play-in · 1–2 balls',  head: 'zh-playin',     c: 'c-playin',     tag: 'tag-ink',  short: 'Play-in' },
+};
+
+function renderPool() {
+  const { pool, total_balls: total } = view;
+  const parts = [];
+  for (const zone of ['relegation', 'mid', 'playin']) {
+    const grp = pool.filter((t) => t.zone === zone).sort((a, b) => b.balls - a.balls || a.wins - b.wins);
+    if (!grp.length) continue;
+    const z = ZONES[zone];
+    parts.push(`<div class="zone-group"><div class="zone-head ${z.head}">${z.label}</div>`);
+    grp.forEach((t, i) => parts.push(`<div class="odds-row ${z.c}">
+        <span class="odds-i">${i + 1}</span>
+        <span class="odds-name" style="color:var(--ink)">${esc(t.team)}</span>
+        <span class="odds-wins">${t.wins}W</span>
+        <span class="balls" aria-label="${t.balls} balls">${'<i class="ball"></i>'.repeat(t.balls)}</span>
+        <div class="odds-bar-wrap"><div class="odds-bar" style="width:${(t.balls / 3 * 100).toFixed(0)}%"></div></div>
+        <span class="odds-pct">${t.odds.toFixed(1)}%</span>
+      </div>`));
+    parts.push('</div>');
+  }
+  $('#pool-meta').innerHTML = `<strong>${pool.length}</strong> teams · ${total} balls`;
+  $('#odds-list').innerHTML = parts.join('');
+}
+
+/* ── Lottery ───────────────────────────────────────────── */
+const simBtn = $('#sim-btn');
+
+async function runLottery() {
+  simBtn.disabled = true;
+  $('#sim-label').textContent = 'Drawing…';
+  switchTab('results');
+  const wrap = $('#results-inner');
+  wrap.innerHTML = `<div class="drawing"><div class="dots"><i></i><i></i><i></i></div><div class="empty-sub">Drawing balls…</div></div>`;
+
+  try {
+    const year = drawYear();
+    const [{ results }] = await Promise.all([
+      api('/api/lottery', { teams, loser_7v8: loser7v8, history: draftHistory, year }),
+      sleep(700), // short suspense beat
+    ]);
+    lastResult = results; lastYear = year;
+
+    wrap.innerHTML = results.map((r, i) => {
+      const z = ZONES[r.zone] || ZONES.playin;
+      const c = r.constraint || {};
+      const cls = r.pick === 1 ? 'first top' : r.pick <= 5 ? 'top' : '';
+      const note = c.blocked ? `<div class="pick-note block">⛔ ${esc(c.reason)}</div>`
+                 : c.warning ? `<div class="pick-note warn">⚠ ${esc(c.warning)}</div>` : '';
+      return `<div class="pick ${cls}" style="--i:${i}">
+        <div class="pick-n">${r.pick}</div>
+        <div>
+          <div class="pick-label">Pick</div>
+          <div class="pick-team">${esc(r.team)}</div>
+          <div class="pick-sub">${r.conf === 'E' ? 'East' : 'West'} · ${r.wins}W · ${r.balls} ball${r.balls !== 1 ? 's' : ''}</div>
+        </div>
+        <span class="tag ${z.tag}">${z.short}</span>
+        ${note}
+      </div>`;
+    }).join('');
+
+    $('#save-banner').classList.add('visible');
+  } catch (err) {
+    console.error(err);
+    wrap.innerHTML = `<div class="empty"><div class="empty-title">Something went wrong</div><div class="empty-sub">${esc(err.message)}</div></div>`;
+  } finally {
+    simBtn.disabled = false;
+    $('#sim-label').textContent = 'Run Again';
+  }
+}
+simBtn.addEventListener('click', runLottery);
+$$('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+
+/* ── History ───────────────────────────────────────────── */
+function addToHistory(entry) {
+  draftHistory = draftHistory.filter((h) => h.year !== entry.year);
+  draftHistory.push(entry);
+  draftHistory.sort((a, b) => b.year - a.year);
+  saveHistory();
+  renderHistory();
+}
+
+$('#btn-save').addEventListener('click', () => {
+  if (!lastResult) return;
+  const picks = {};
+  lastResult.forEach((r) => { picks[r.team] = r.pick; });
+  addToHistory({ year: lastYear, picks });
+  $('#save-banner').classList.remove('visible');
+});
+$('#btn-dismiss').addEventListener('click', () => $('#save-banner').classList.remove('visible'));
+
+$('#history-body').addEventListener('click', (e) => {
+  const del = e.target.closest('[data-del]');
+  if (!del) return;
+  draftHistory = draftHistory.filter((h) => h.year !== +del.dataset.del);
+  saveHistory();
+  renderHistory();
+});
+
+const EMPTY_HISTORY = `<div class="empty"><div class="empty-num" style="font-size:90px">0</div>
+  <div class="empty-title">No history</div>
+  <div class="empty-sub">Run a lottery or add a past year to start tracking the rules.</div></div>`;
+
+/** The backend validates the history and flags each pick with the same rules the draw uses. */
+async function renderHistory() {
+  const body = $('#history-body');
+  if (!draftHistory.length) { body.innerHTML = EMPTY_HISTORY; return; }
+  const id = ++histReq;
+  try {
+    const { history } = await api('/api/history', { history: draftHistory });
+    if (id !== histReq) return;
+    body.innerHTML = history.map((entry) => {
+      const rows = entry.top.map((r) => {
+        const flag = r.flag === 'blocked' ? '<span class="tag tag-solid-red">Blocked</span>'
+                   : r.flag === 'watch' ? '<span class="tag tag-blue">Watch</span>' : '';
+        return `<div class="h-row"><span class="h-num">${r.pick}</span><span>${esc(r.team)}</span>${flag}</div>`;
+      }).join('');
+      return `<div class="h-entry"><div class="h-head"><span class="h-year">${entry.year} Draft</span>
+        <button class="h-del" type="button" data-del="${entry.year}" aria-label="Remove ${entry.year}">✕</button></div>${rows}</div>`;
+    }).join('');
+  } catch (err) {
+    if (id !== histReq) return;
+    console.error(err);
+    // stored history was rejected (e.g. edited by hand): start clean rather than stay broken
+    draftHistory = []; saveHistory();
+    body.innerHTML = EMPTY_HISTORY;
+  }
+}
+
+/* ── Modal ─────────────────────────────────────────────── */
+const overlay = $('#modal-overlay');
+
+function openModal() {
+  const opts = ['—', ...teams.map((t) => t.team)].map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  $('#modal-picks').innerHTML = [1, 2, 3, 4, 5, 6].map((p) =>
+    `<div class="modal-pick"><span>${p}</span><select class="modal-sel" id="modal-pick-${p}" aria-label="Pick ${p}">${opts}</select></div>`).join('');
+  $('#modal-year').value = '';
+  overlay.classList.add('open');
+  $('#modal-year').focus();
+}
+const closeModal = () => overlay.classList.remove('open');
+
+function submitModal() {
+  const year = +$('#modal-year').value;
+  if (!Number.isInteger(year) || year < 2000 || year > 2099) return alert('Enter a valid year (2000–2099).');
+  const picks = {};
+  for (let p = 1; p <= 6; p++) {
+    const v = $('#modal-pick-' + p).value;
+    if (v && v !== '—') {
+      if (picks[v]) return alert(`${v} is selected more than once.`);
+      picks[v] = p;
+    }
+  }
+  if (!Object.keys(picks).length) return alert('Enter at least one pick.');
+  addToHistory({ year, picks });
+  closeModal();
+}
+
+$('#btn-add-year').addEventListener('click', openModal);
+$('#modal-x').addEventListener('click', closeModal);
+$('#modal-cancel').addEventListener('click', closeModal);
+$('#modal-submit').addEventListener('click', submitModal);
+overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+/* ── Go ────────────────────────────────────────────────── */
+loadHistory();
+renderHistory();
+resetToDefaults();
