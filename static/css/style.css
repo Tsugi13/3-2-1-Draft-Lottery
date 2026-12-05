@@ -249,6 +249,11 @@ button:disabled { cursor: default; }
 .h-num { font-family: var(--display); font-weight: 800; font-size: 20px; color: var(--blue); }
 .h-row:first-child .h-num { color: var(--red); }
 
+/* ── Profile ─────────────────────────────────────────── */
+.profile-note { display: flex; align-items: center; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--g100); font-size: 11px; color: var(--g500); background: var(--paper); }
+.profile-note code { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); letter-spacing: .04em; }
+.profile-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+
 /* ── Modal ───────────────────────────────────────────── */
 .overlay { position: fixed; inset: 0; background: rgba(11,11,13,.55); backdrop-filter: blur(3px); display: none; align-items: center; justify-content: center; z-index: 200; padding: 20px; }
 .overlay.open { display: flex; }

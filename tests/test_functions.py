@@ -114,5 +114,16 @@ class DrawTests(unittest.TestCase):
         self.assertAlmostEqual(wins[heavy], expected, delta=expected * 0.15)
 
 
+class AnnotateHistoryTests(unittest.TestCase):
+    def test_flags_and_ordering(self):
+        t = "Utah Jazz"
+        h = [{"year": 2025, "picks": {t: 2, "A": 1}}, {"year": 2027, "picks": {t: 1}}, {"year": 2026, "picks": {t: 1}}]
+        out = fn.annotate_history(h)
+        self.assertEqual([e["year"] for e in out], [2027, 2026, 2025])
+        self.assertEqual(out[0]["top"][0]["flag"], "blocked")      # back-to-back #1
+        self.assertEqual([r["pick"] for r in out[2]["top"]], [1, 2])  # sorted by pick
+        self.assertIsNone(out[2]["top"][0]["flag"])
+
+
 if __name__ == "__main__":
     unittest.main()

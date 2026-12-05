@@ -227,3 +227,20 @@ def run_lottery(pool, history, year, rng=_SYSTEM_RANDOM.random):
             "constraint": _check(winner["team"], by_year, pick, year),
         })
     return results
+
+
+# ── History presentation ─────────────────────────────────────────────────────
+def annotate_history(history, top_n=6):
+    """
+    History entries (newest first) with each top-N pick flagged by the same
+    rules the draw uses: "blocked" (rule hit), "watch" (one more year blocks) or None.
+    """
+    entries = []
+    for entry in sorted(history, key=lambda h: -h["year"]):
+        top = sorted(entry["picks"].items(), key=lambda kv: kv[1])[:top_n]
+        rows = []
+        for team, pick in top:
+            c = check_history_constraints(team, history, pick, entry["year"])
+            rows.append({"team": team, "pick": pick, "flag": "blocked" if c["blocked"] else "watch" if c["warning"] else None})
+        entries.append({"year": entry["year"], "picks": entry["picks"], "top": rows})
+    return entries
