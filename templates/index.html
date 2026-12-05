@@ -4,702 +4,144 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NBA 3-2-1 Draft Lottery · 2027</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=asset_v('css/style.css')) }}">
 </head>
 <body>
 
-<!-- ══ HEADER ══════════════════════════════════════════════ -->
-<header>
-  <div class="logo">
-    <span class="logo-main">NBA Draft Lottery</span>
-    <span class="logo-sub">3-2-1 System</span>
+<div class="stripe" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="mark" aria-hidden="true"><b class="m3">3</b><b class="m2">2</b><b class="m1">1</b></div>
+    <div class="brand-text">
+      <span class="brand-title">Draft Lottery</span>
+      <span class="brand-sub">NBA · Simulator</span>
+    </div>
   </div>
-  <div class="hpills">
-    <span class="pill pill-dim">2025–26 Season</span>
-    <span class="pill pill-gold">2027 Draft</span>
+  <div class="pills">
+    <span class="pill">2025–26 Season</span>
+    <span class="pill pill-solid">2027 Draft</span>
   </div>
 </header>
 
-<!-- ══ ROOT GRID ════════════════════════════════════════════ -->
-<div class="root">
+<main class="layout">
 
-  <!-- ════════════════════════════════════════
-       LEFT — STANDINGS INPUT
-  ════════════════════════════════════════ -->
-  <div class="pane-standings">
+  <!-- STANDINGS -->
+  <section class="pane pane-standings" aria-labelledby="h-standings">
     <div class="pane-head">
       <div>
-        <div class="pane-title">myNBA Standings</div>
-        <div class="pane-desc">Set each team's wins. Tied teams can be drag-sorted below.</div>
+        <h2 id="h-standings" class="pane-title">Standings</h2>
+        <p class="pane-desc">Set each team's wins. Ties can be reordered by drag or arrows.</p>
       </div>
-      <button class="btn-sm" onclick="resetStandings()">↺ Reset</button>
+      <button class="btn btn-ghost" id="btn-reset" type="button">Reset</button>
     </div>
-    <div class="pane-scroll">
-      <div class="standings-body" id="standings-body"></div>
-    </div>
-  </div>
+    <div class="pane-scroll" id="standings-body"></div>
+  </section>
 
-  <!-- ════════════════════════════════════════
-       MIDDLE — POOL / RESULTS / RULES
-  ════════════════════════════════════════ -->
-  <div class="pane-mid">
-    <div class="tabs-bar">
-      <button class="tab-btn active" onclick="switchTab('pool',this)">Lottery Pool</button>
-      <button class="tab-btn"        onclick="switchTab('results',this)">Draw Results</button>
-      <button class="tab-btn"        onclick="switchTab('rules',this)">Rules</button>
+  <!-- MAIN -->
+  <section class="pane pane-main" aria-label="Lottery">
+    <div class="tabs" role="tablist">
+      <button class="tab active" role="tab" aria-selected="true" data-tab="pool" type="button">Pool</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="results" type="button">Results</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="rules" type="button">Rules</button>
     </div>
 
-    <!-- Lottery Pool -->
-    <div id="tab-pool" class="tab-panel active">
-      <div class="pool-meta" id="pool-meta">Loading…</div>
-      <div id="odds-list"></div>
-    </div>
+    <div class="pane-scroll main-scroll">
+      <div id="tab-pool" class="panel active">
+        <div class="pool-meta" id="pool-meta">Loading…</div>
+        <div id="odds-list"></div>
+      </div>
 
-    <!-- Draw Results -->
-    <div id="tab-results" class="tab-panel">
-      <div id="results-inner">
-        <div class="empty-state">
-          <div class="empty-icon">🏀</div>
-          <div class="empty-title">No Draw Yet</div>
-          <div class="empty-sub">Hit "Run Lottery" to simulate all 16 picks</div>
+      <div id="tab-results" class="panel">
+        <div id="results-inner">
+          <div class="empty">
+            <div class="empty-num">16</div>
+            <div class="empty-title">No draw yet</div>
+            <div class="empty-sub">Run the lottery to draw all 16 picks.</div>
+          </div>
         </div>
       </div>
-    </div>
 
-    <!-- Rules -->
-    <div id="tab-rules" class="tab-panel">
-      <div class="rule-card">
-        <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:8px">
-          The <strong style="color:var(--text)">3-2-1 Lottery</strong> passed 29-1 on May 28 2026.
-          <strong style="color:var(--text)">All 16 picks</strong> drawn by weighted lottery.
-          37 total balls across 16 teams.
-        </div>
-      </div>
-      <div class="rule-card">
-        <div class="rule-head">
-          <span class="rule-n" style="color:var(--z-mid)">3</span>
-          <span class="zone-badge zb-mid">Mid · 7 teams</span>
-        </div>
-        <div class="rule-body">Non-playoff teams ranked <em>4th–10th worst</em> by wins. Flat equal-odds tier.</div>
-      </div>
-      <div class="rule-card">
-        <div class="rule-head">
-          <span class="rule-n" style="color:var(--z-rel)">2</span>
-          <span class="zone-badge zb-relegation">Relegation · 3 teams</span>
-        </div>
-        <div class="rule-body">The <em>3 worst teams</em> in the league. Fewer balls than mid — the anti-tanking core. The worst team can fall to <strong>Pick 12</strong>.</div>
-      </div>
-      <div class="rule-card">
-        <div class="rule-head">
-          <span class="rule-n" style="color:var(--z-pin)">2</span>
-          <span class="zone-badge zb-playin">Play-In 9/10 · 4 teams</span>
-        </div>
-        <div class="rule-body">9th and 10th seeds from both confs. Always in lottery regardless of play-in result.</div>
-      </div>
-      <div class="rule-card">
-        <div class="rule-head">
-          <span class="rule-n" style="color:var(--z-pin)">1</span>
-          <span class="zone-badge zb-playin">7v8 Loser · 2 teams</span>
-        </div>
-        <div class="rule-body">Loser of the 7 vs. 8 play-in game in each conference. One long-shot ball.</div>
-      </div>
-      <div class="rule-card" style="margin-top:4px">
-        <div class="rule-body">
-          <strong>Protection rules:</strong><br>
-          • No team may win Pick #1 in back-to-back years.<br>
-          • No team may land a top-5 pick in three consecutive drafts.<br>
-          Violations are flagged in the Draw Results tab and tracked in History.
+      <div id="tab-rules" class="panel">
+        <p class="lede">The <strong>3-2-1 lottery</strong> passed 29–1 on May 28, 2026. All 16 picks are drawn by weighted lottery: 37 balls across 16 teams.</p>
+
+        <div class="rule"><span class="rule-n n-blue">3</span>
+          <div><div class="rule-t"><span class="tag tag-blue">Mid · 7 teams</span></div>
+          <p>Non-playoff teams ranked 4th–10th worst by wins. Three balls each.</p></div></div>
+
+        <div class="rule"><span class="rule-n n-red">2</span>
+          <div><div class="rule-t"><span class="tag tag-red">Relegation · 3 teams</span></div>
+          <p>The three worst teams in the league. Fewer balls than the middle tier, so the worst team can fall to pick 12.</p></div></div>
+
+        <div class="rule"><span class="rule-n n-ink">2</span>
+          <div><div class="rule-t"><span class="tag tag-ink">Play-In 9/10 · 4 teams</span></div>
+          <p>The 9th and 10th seeds in each conference. Always in the lottery, whatever the play-in result.</p></div></div>
+
+        <div class="rule"><span class="rule-n n-ink">1</span>
+          <div><div class="rule-t"><span class="tag tag-ink">7v8 loser · 2 teams</span></div>
+          <p>The loser of each conference's 7 vs 8 play-in game. One long-shot ball.</p></div></div>
+
+        <div class="protect">
+          <div class="protect-t">Protection rules</div>
+          <ul>
+            <li>No team may win pick #1 in back-to-back years.</li>
+            <li>No team may land a top-5 pick in three consecutive drafts.</li>
+          </ul>
+          <p>Violations are flagged in Results and tracked in History.</p>
         </div>
       </div>
     </div>
 
-    <!-- Simulate button -->
     <div class="sim-wrap">
-      <button class="sim-btn" id="sim-btn" onclick="runLottery()">🎱 Run Lottery</button>
+      <button class="sim-btn" id="sim-btn" type="button"><span class="sim-ball"></span><span id="sim-label">Run Lottery</span></button>
     </div>
-  </div>
+  </section>
 
-  <!-- ════════════════════════════════════════
-       RIGHT — HISTORY LEDGER
-  ════════════════════════════════════════ -->
-  <div class="pane-history">
+  <!-- HISTORY -->
+  <section class="pane pane-history" aria-labelledby="h-history">
     <div class="pane-head">
       <div>
-        <div class="pane-title">Draft History</div>
-        <div class="pane-desc">Tracks back-to-back #1 and 3-year top-5 rules.</div>
+        <h2 id="h-history" class="pane-title">History</h2>
+        <p class="pane-desc">Tracks back-to-back #1 and 3-year top-5 rules.</p>
       </div>
-      <button class="btn-sm" onclick="openAddModal()">+ Add Year</button>
+      <button class="btn btn-ghost" id="btn-add-year" type="button">+ Year</button>
     </div>
 
-    <!-- save-last-result banner -->
     <div class="save-banner" id="save-banner">
       <span>Save last draw to history?</span>
-      <div style="display:flex;gap:6px">
-        <button class="save-banner-btn" onclick="saveLastResult()">Save</button>
-        <button class="save-banner-dismiss" onclick="dismissSaveBanner()">✕</button>
+      <div class="save-actions">
+        <button class="btn btn-solid btn-xs" id="btn-save" type="button">Save</button>
+        <button class="btn btn-ghost btn-xs" id="btn-dismiss" type="button" aria-label="Dismiss">✕</button>
       </div>
     </div>
 
-    <div class="pane-scroll">
-      <div class="history-body" id="history-body">
-        <div class="empty-state">
-          <div class="empty-icon">📋</div>
-          <div class="empty-title">No History Yet</div>
-          <div class="empty-sub">Run a lottery or add a past year manually to start tracking rules.</div>
-        </div>
-      </div>
-    </div>
+    <div class="pane-scroll" id="history-body"></div>
+  </section>
+</main>
 
-    <div class="history-add-wrap">
-      <button class="history-add-btn" onclick="openAddModal()">＋ Manually add a past lottery year</button>
-    </div>
-  </div>
-
-</div><!-- /.root -->
-
-<!-- ══ MANUAL HISTORY MODAL ════════════════════════════════ -->
-<div class="modal-overlay" id="modal-overlay" onclick="closeModalOutside(event)">
-  <div class="modal">
+<!-- MODAL -->
+<div class="overlay" id="modal-overlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-head">
-      <span class="modal-title">Add Past Lottery Year</span>
-      <button class="modal-close" onclick="closeModal()">✕</button>
+      <h3 id="modal-title">Add past lottery year</h3>
+      <button class="btn btn-ghost btn-xs" id="modal-x" type="button" aria-label="Close">✕</button>
     </div>
     <div class="modal-body">
-      <div class="modal-field">
-        <label class="modal-label">Draft Year</label>
-        <input class="modal-input" id="modal-year" type="number" min="2000" max="2099" placeholder="e.g. 2026">
-      </div>
-      <div class="modal-field">
-        <label class="modal-label">Top-5 Picks (who got each pick)</label>
-        <div class="modal-picks-grid" id="modal-picks-grid"></div>
-      </div>
+      <label class="field-label" for="modal-year">Draft year</label>
+      <input class="input" id="modal-year" type="number" min="2000" max="2099" placeholder="e.g. 2026">
+      <div class="field-label" style="margin-top:18px">Top-6 picks</div>
+      <div id="modal-picks"></div>
     </div>
     <div class="modal-foot">
-      <button class="modal-cancel" onclick="closeModal()">Cancel</button>
-      <button class="modal-submit" onclick="submitModal()">Add to History</button>
+      <button class="btn btn-ghost" id="modal-cancel" type="button">Cancel</button>
+      <button class="btn btn-solid" id="modal-submit" type="button">Add to history</button>
     </div>
   </div>
 </div>
 
-<!-- ══ JAVASCRIPT ═══════════════════════════════════════════ -->
-<script>
-/* ════════════════════════════════════════════════════
-   STATE
-════════════════════════════════════════════════════ */
-let teams      = [];          // flat list of 30 teams
-let loser7v8   = {E: null, W: null};
-let history    = [];          // [{year, picks:{team:pickNum,...}}, ...]
-let lastResult = null;        // last lottery results for save-to-history
-
-const TEAM_NAMES = [];        // filled on init
-
-/* ════════════════════════════════════════════════════
-   INIT
-════════════════════════════════════════════════════ */
-async function init() {
-  const res  = await fetch('/api/defaults');
-  const data = await res.json();
-  teams    = data.teams;
-  loser7v8 = data.loser_7v8;
-  teams.forEach(t => TEAM_NAMES.push(t.team));
-  renderStandings();
-  refreshPool();
-}
-
-/* ════════════════════════════════════════════════════
-   TAB SWITCHING
-════════════════════════════════════════════════════ */
-function switchTab(id, btn) {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-  btn.classList.add('active');
-  document.getElementById('tab-' + id).classList.add('active');
-}
-
-/* ════════════════════════════════════════════════════
-   STANDINGS RENDER
-   Groups teams by conference, sorts within conf by wins
-   (ties shown as drag-sortable groups)
-════════════════════════════════════════════════════ */
-function computeEnrichedLocally() {
-  // Mirrors assign_statuses() logic for display badges
-  const byConf = {E: [], W: []};
-  teams.forEach(t => byConf[t.conf].push(t));
-  const enriched = {};
-  for (const conf of ['E','W']) {
-    const sorted = [...byConf[conf]].sort((a,b) => b.wins - a.wins || a.order - b.order);
-    sorted.forEach((t, i) => {
-      const seed = i + 1;
-      let status;
-      if      (seed <= 6)            status = 'playoff';
-      else if (seed <= 8)            status = (t.team === loser7v8[conf]) ? 'playin_7_8_loser' : 'playin_winner';
-      else if (seed <= 10)           status = 'playin_9_10';
-      else                           status = 'lottery';
-      enriched[t.team] = {seed, status, conf};
-    });
-  }
-  // Determine relegation vs mid among the 10 lottery teams
-  const lotteryTeams = teams.filter(t => enriched[t.team]?.status === 'lottery')
-    .sort((a,b) => a.wins - b.wins || a.order - b.order);
-  lotteryTeams.forEach((t, i) => {
-    enriched[t.team].zone = i < 3 ? 'relegation' : 'mid';
-  });
-  return enriched;
-}
-
-const STATUS_BADGE = {
-  playoff:          {cls:'zb-playoff',    txt:'Playoff'},
-  playin_winner:    {cls:'zb-winner',     txt:'Play-In ✓'},
-  playin_7_8_loser: {cls:'zb-playin',     txt:'7v8 Loser · 1B'},
-  playin_9_10:      {cls:'zb-playin',     txt:'Play-In 9/10 · 2B'},
-  lottery_mid:      {cls:'zb-mid',        txt:'Lottery · 3B'},
-  lottery_rel:      {cls:'zb-relegation', txt:'Relegation · 2B'},
-};
-
-function badgeForTeam(name, enriched) {
-  const e = enriched[name];
-  if (!e) return '';
-  let key = e.status;
-  if (key === 'lottery') key = e.zone === 'relegation' ? 'lottery_rel' : 'lottery_mid';
-  const b = STATUS_BADGE[key];
-  if (!b) return '';
-  return `<span class="zone-badge ${b.cls}">${b.txt}</span>`;
-}
-
-function renderStandings() {
-  const enriched = computeEnrichedLocally();
-  const body     = document.getElementById('standings-body');
-  let   html     = '';
-
-  for (const conf of ['E','W']) {
-    const confName  = conf === 'E' ? 'Eastern' : 'Western';
-    const confTeams = teams.filter(t => t.conf === conf)
-      .sort((a,b) => b.wins - a.wins || a.order - b.order);
-
-    html += `<div class="conf-head">
-      <span class="conf-label">${confName} Conference</span>
-      <div class="conf-rule"></div>
-    </div>`;
-
-    // 7v8 loser selector (for teams seeded 7 or 8 in this conf)
-    const seed78 = confTeams.slice(6, 8);
-    if (seed78.length === 2) {
-      const opts = seed78.map(t =>
-        `<option value="${t.team}" ${loser7v8[conf]===t.team?'selected':''}>${t.team}</option>`
-      ).join('');
-      html += `<div class="loser-select-wrap">
-        <span>Play-in loser (7v8):</span>
-        <select class="loser-sel" onchange="setLoser7v8('${conf}',this.value)">${opts}</select>
-      </div>`;
-    }
-
-    // Group consecutive teams by wins for tie detection
-    const groups = [];
-    confTeams.forEach(t => {
-      const last = groups[groups.length-1];
-      if (last && last[0].wins === t.wins) last.push(t);
-      else groups.push([t]);
-    });
-
-    let rankInConf = 1;
-    groups.forEach(group => {
-      if (group.length > 1) {
-        // Tied group — render as drag-sortable block
-        html += `<div class="tie-group" data-conf="${conf}" data-wins="${group[0].wins}">
-          <div class="tie-banner">
-            ⇅ Tied at ${group[0].wins}W — drag to set order
-            <span class="drag-hint">(top = better seeded)</span>
-          </div>`;
-        group.forEach(t => {
-          const rank = rankInConf++;
-          html += teamRow(t, rank, enriched, true, conf);
-        });
-        html += `</div>`;
-      } else {
-        html += teamRow(group[0], rankInConf++, enriched, false, conf);
-      }
-    });
-  }
-
-  body.innerHTML = html;
-  initDragDrop();
-}
-
-function teamRow(t, rank, enriched, draggable, conf) {
-  const losses  = 82 - t.wins;
-  const badge   = badgeForTeam(t.team, enriched);
-  const dragAttr = draggable ? 'draggable="true"' : '';
-  const dragClass = draggable ? ' draggable' : '';
-  const handle  = draggable ? '<span class="drag-handle" title="Drag to reorder">⠿</span>' : '';
-  return `<div class="team-row${dragClass}" ${dragAttr}
-              data-team="${t.team}" data-conf="${conf}">
-    ${handle}
-    <span class="tr-rank">${rank}</span>
-    <span class="tr-name">${t.team}</span>
-    <div class="tr-wins">
-      <input class="wins-input" type="number" min="0" max="82" value="${t.wins}"
-        onchange="setWins('${t.team}',+this.value)">
-      <span class="tr-wins-label">W</span>
-    </div>
-    <span class="tr-losses">${losses}L</span>
-    <div style="text-align:right">${badge}</div>
-  </div>`;
-}
-
-/* ════════════════════════════════════════════════════
-   DRAG-TO-REORDER (tied teams)
-════════════════════════════════════════════════════ */
-let dragSrc = null;
-
-function initDragDrop() {
-  document.querySelectorAll('.team-row.draggable').forEach(row => {
-    row.addEventListener('dragstart', e => {
-      dragSrc = row;
-      row.classList.add('dragging');
-      e.dataTransfer.effectAllowed = 'move';
-    });
-    row.addEventListener('dragend', () => {
-      row.classList.remove('dragging');
-      document.querySelectorAll('.team-row').forEach(r => r.classList.remove('drag-over'));
-    });
-    row.addEventListener('dragover', e => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      if (row !== dragSrc) row.classList.add('drag-over');
-    });
-    row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
-    row.addEventListener('drop', e => {
-      e.preventDefault();
-      row.classList.remove('drag-over');
-      if (!dragSrc || dragSrc === row) return;
-      // Ensure same tie-group
-      const srcGroup = dragSrc.closest('.tie-group');
-      const tgtGroup = row.closest('.tie-group');
-      if (!srcGroup || srcGroup !== tgtGroup) return;
-
-      // Reorder teams within this tie group
-      const conf = srcGroup.dataset.conf;
-      const wins = +srcGroup.dataset.wins;
-
-      // Get current order of teams in the group from the DOM
-      const domOrder = [...srcGroup.querySelectorAll('.team-row')]
-        .map(r => r.dataset.team);
-
-      // Swap src and target positions
-      const srcIdx = domOrder.indexOf(dragSrc.dataset.team);
-      const tgtIdx = domOrder.indexOf(row.dataset.team);
-      domOrder.splice(srcIdx, 1);
-      domOrder.splice(tgtIdx, 0, dragSrc.dataset.team);
-
-      // Update .order on teams
-      domOrder.forEach((name, i) => {
-        const t = teams.find(t => t.team === name);
-        if (t) t.order = i;
-      });
-
-      renderStandings();
-      refreshPool();
-    });
-  });
-}
-
-/* ════════════════════════════════════════════════════
-   DATA MUTATIONS
-════════════════════════════════════════════════════ */
-function setWins(teamName, val) {
-  const t = teams.find(t => t.team === teamName);
-  if (!t) return;
-  t.wins = Math.max(0, Math.min(82, val || 0));
-  renderStandings();
-  refreshPool();
-}
-
-function setLoser7v8(conf, name) {
-  loser7v8[conf] = name;
-  renderStandings();
-  refreshPool();
-}
-
-async function resetStandings() {
-  const res  = await fetch('/api/defaults');
-  const data = await res.json();
-  teams    = data.teams;
-  loser7v8 = data.loser_7v8;
-  renderStandings();
-  refreshPool();
-}
-
-/* ════════════════════════════════════════════════════
-   LOTTERY POOL (odds tab)
-════════════════════════════════════════════════════ */
-async function refreshPool() {
-  const res  = await fetch('/api/pool', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({teams, loser_7v8: loser7v8})
-  });
-  const data = await res.json();
-  renderPool(data.pool, data.total_balls);
-}
-
-const ZONE_META = {
-  mid:        {label:'Lottery Mid · 3 balls',       color:'var(--z-mid)'},
-  relegation: {label:'Relegation Zone · 2 balls',   color:'var(--z-rel)'},
-  playin:     {label:'Play-In Entries · 1–2 balls',  color:'var(--z-pin)'},
-};
-
-function renderPool(pool, total) {
-  document.getElementById('pool-meta').innerHTML =
-    `<strong>${pool.length} teams</strong> · ${total} total balls`;
-
-  const groups = {mid:[], relegation:[], playin:[]};
-  pool.forEach(t => (groups[t.zone] || groups.playin).push(t));
-
-  let html = '';
-  for (const zone of ['mid','relegation','playin']) {
-    const grp = groups[zone];
-    if (!grp.length) continue;
-    const m = ZONE_META[zone];
-    grp.sort((a,b) => b.balls - a.balls || a.wins - b.wins);
-    html += `<div class="zone-group">
-      <div class="zone-group-head" style="color:${m.color}">${m.label}</div>`;
-    grp.forEach((t,i) => {
-      const pct  = ((t.balls/total)*100).toFixed(1);
-      const barW = Math.round((t.balls/total)*100);
-      html += `<div class="odds-row">
-        <span class="odds-i">${i+1}</span>
-        <span class="odds-name">${t.team}</span>
-        <span class="odds-wins">${t.wins}W</span>
-        <div class="odds-bar-wrap">
-          <div class="odds-bar" style="width:${barW}%;background:${m.color}"></div>
-        </div>
-        <span class="odds-pct" style="color:${m.color}">${pct}%</span>
-      </div>`;
-    });
-    html += `</div>`;
-  }
-  document.getElementById('odds-list').innerHTML = html;
-}
-
-/* ════════════════════════════════════════════════════
-   LOTTERY SIMULATION
-════════════════════════════════════════════════════ */
-const ZONE_PICK = {
-  mid:        {bg:'rgba(208,136,48,.12)',  color:'var(--z-mid)', label:'Mid'},
-  relegation: {bg:'rgba(217,79,79,.12)',   color:'var(--z-rel)', label:'Relegation'},
-  playin:     {bg:'rgba(120,120,200,.12)', color:'var(--z-pin)', label:'Play-In'},
-};
-
-async function runLottery() {
-  const btn = document.getElementById('sim-btn');
-  btn.disabled = true;
-  btn.innerHTML = `<span class="dots"><span>●</span><span>●</span><span>●</span></span>`;
-
-  switchTab('results', document.querySelectorAll('.tab-btn')[1]);
-  document.getElementById('results-inner').innerHTML = `
-    <div class="empty-state">
-      <div class="empty-icon">🎱</div>
-      <div class="empty-title">Drawing…</div>
-    </div>`;
-
-  await sleep(500);
-
-  const res  = await fetch('/api/lottery', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({teams, loser_7v8: loser7v8, history})
-  });
-  const {results} = await res.json();
-  lastResult = results;
-
-  const wrap = document.getElementById('results-inner');
-  wrap.innerHTML = '';
-
-  for (let i = 0; i < results.length; i++) {
-    await sleep(i * 100);
-    const r = results[i];
-    const m = ZONE_PICK[r.zone] || ZONE_PICK.playin;
-    const c = r.constraint || {};
-
-    const card = document.createElement('div');
-    card.className = 'pick-card';
-    card.style.borderColor = `rgba(${zoneRgb(r.zone)},.25)`;
-
-    let constraintHtml = '';
-    if (c.blocked) {
-      constraintHtml = `<div class="constraint-block">⛔ ${c.reason}</div>`;
-    } else if (c.warning) {
-      constraintHtml = `<div class="constraint-warn">⚠️ ${c.warning}</div>`;
-    }
-
-    card.innerHTML = `
-      ${constraintHtml}
-      <div class="pick-n" style="color:${m.color}">${r.pick}</div>
-      <div class="pick-info">
-        <div class="pick-sublabel">Pick</div>
-        <div class="pick-team">${r.team}</div>
-        <div class="pick-sub">${r.conf === 'E' ? 'East' : 'West'} · ${r.wins}W · ${r.balls} ball${r.balls!==1?'s':''}</div>
-      </div>
-      <span class="pick-tag" style="background:${m.bg};color:${m.color}">${m.label}</span>`;
-
-    wrap.appendChild(card);
-  }
-
-  btn.disabled = false;
-  btn.innerHTML = '🎱 Run Again';
-
-  // Show save banner
-  showSaveBanner();
-}
-
-/* ════════════════════════════════════════════════════
-   HISTORY — save + render
-════════════════════════════════════════════════════ */
-function showSaveBanner() {
-  document.getElementById('save-banner').classList.add('visible');
-}
-function dismissSaveBanner() {
-  document.getElementById('save-banner').classList.remove('visible');
-}
-
-function saveLastResult() {
-  if (!lastResult) return;
-  const year = new Date().getFullYear() + 1; // next year's draft
-  const picks = {};
-  lastResult.forEach(r => { picks[r.team] = r.pick; });
-  addToHistory({year, picks});
-  dismissSaveBanner();
-}
-
-function addToHistory(entry) {
-  // Remove duplicate year
-  history = history.filter(h => h.year !== entry.year);
-  history.unshift(entry);
-  history.sort((a,b) => b.year - a.year);
-  renderHistory();
-}
-
-function removeFromHistory(year) {
-  history = history.filter(h => h.year !== year);
-  renderHistory();
-}
-
-function renderHistory() {
-  const body = document.getElementById('history-body');
-  if (!history.length) {
-    body.innerHTML = `<div class="empty-state">
-      <div class="empty-icon">📋</div>
-      <div class="empty-title">No History Yet</div>
-      <div class="empty-sub">Run a lottery or add a past year manually.</div>
-    </div>`;
-    return;
-  }
-
-  let html = '';
-  history.forEach(entry => {
-    // Show top-6 picks (enough to cover all constraint-relevant picks)
-    const topPicks = Object.entries(entry.picks)
-      .map(([team, pick]) => ({team, pick: +pick}))
-      .sort((a,b) => a.pick - b.pick)
-      .slice(0, 6);
-
-    html += `<div class="history-entry">
-      <div class="history-entry-head">
-        <span class="history-year">${entry.year} Draft</span>
-        <button class="history-del" title="Remove" onclick="removeFromHistory(${entry.year})">✕</button>
-      </div>
-      <div class="history-picks">`;
-
-    topPicks.forEach(({team, pick}) => {
-      // Check if this pick triggers any flags relative to other history entries
-      const prevHistory = history.filter(h => h.year < entry.year);
-      const flags = checkFlags(team, pick, prevHistory);
-      let flagHtml = '';
-      if (flags.blocked) flagHtml = `<span class="hp-flag hp-flag-block">Blocked</span>`;
-      else if (flags.warning) flagHtml = `<span class="hp-flag hp-flag-warn">Watch</span>`;
-
-      html += `<div class="history-pick-row">
-        <span class="hp-num">${pick}</span>
-        <span class="hp-team">${team}</span>
-        ${flagHtml}
-      </div>`;
-    });
-
-    html += `</div></div>`;
-  });
-
-  body.innerHTML = html;
-}
-
-function checkFlags(team, pick, prevHistory) {
-  if (!prevHistory.length) return {blocked:false, warning:false};
-  // Back-to-back #1
-  if (pick === 1 && prevHistory[0]?.picks?.[team] === 1)
-    return {blocked:true, warning:false};
-  // 3 consecutive top-5
-  if (pick <= 5) {
-    const prev1 = prevHistory[0]?.picks?.[team] || 99;
-    const prev2 = prevHistory[1]?.picks?.[team] || 99;
-    if (prev1 <= 5 && prev2 <= 5) return {blocked:true, warning:false};
-    if (prev1 <= 5) return {blocked:false, warning:true};
-  }
-  return {blocked:false, warning:false};
-}
-
-/* ════════════════════════════════════════════════════
-   MANUAL HISTORY MODAL
-════════════════════════════════════════════════════ */
-function openAddModal() {
-  // Populate pick selectors
-  const grid = document.getElementById('modal-picks-grid');
-  let html = '';
-  for (let p = 1; p <= 6; p++) {
-    const opts = ['—', ...TEAM_NAMES].map(n =>
-      `<option value="${n}">${n}</option>`
-    ).join('');
-    html += `<div class="modal-pick-row">
-      <span class="modal-pick-label">${p}</span>
-      <select class="modal-pick-sel" id="modal-pick-${p}">${opts}</select>
-    </div>`;
-  }
-  grid.innerHTML = html;
-  document.getElementById('modal-year').value = '';
-  document.getElementById('modal-overlay').classList.add('open');
-}
-
-function closeModal() {
-  document.getElementById('modal-overlay').classList.remove('open');
-}
-
-function closeModalOutside(e) {
-  if (e.target === document.getElementById('modal-overlay')) closeModal();
-}
-
-function submitModal() {
-  const year = +document.getElementById('modal-year').value;
-  if (!year || year < 2000 || year > 2099) {
-    alert('Enter a valid year (2000–2099)'); return;
-  }
-  const picks = {};
-  for (let p = 1; p <= 6; p++) {
-    const val = document.getElementById(`modal-pick-${p}`).value;
-    if (val && val !== '—') picks[val] = p;
-  }
-  if (!Object.keys(picks).length) {
-    alert('Enter at least one pick.'); return;
-  }
-  addToHistory({year, picks});
-  closeModal();
-}
-
-/* ════════════════════════════════════════════════════
-   HELPERS
-════════════════════════════════════════════════════ */
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-
-function zoneRgb(zone) {
-  return zone==='mid'?'208,136,48':zone==='relegation'?'217,79,79':'120,120,200';
-}
-
-init();
-</script>
+<script src="{{ url_for('static', filename='js/app.js', v=asset_v('js/app.js')) }}"></script>
 </body>
 </html>
