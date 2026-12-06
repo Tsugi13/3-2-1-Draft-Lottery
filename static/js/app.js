@@ -1,21 +1,22 @@
 /* ==========================================================
    NBA 3-2-1 Draft Lottery — front-end
-   All lottery rules live in the Python backend (functions.py). This file only
-   renders what the API returns, so there is a single source of truth.
+   All lottery rules AND all user data live on the Python backend: every browser
+   gets a private profile (a JSON file on the server, found through an HttpOnly
+   cookie). This file only renders what the API returns.
    ========================================================== */
 'use strict';
 
 /* ── State ─────────────────────────────────────────────── */
 let teams = [];              // editable standings: [{ team, conf, wins, order }]
 let loser7v8 = {};
-let draftHistory = [];       // [{ year, picks: { team: pickNum } }]
-let view = null;             // latest /api/pool response
-let lastResult = null;
-let lastYear = null;
+let draftHistory = [];       // annotated entries from the server: [{ year, picks, top: [{team, pick, flag}] }]
+let view = null;             // latest standings analysis from the server (enriched + pool)
+let hasDraw = false;
+let years = [];              // this user's draft years, ascending
+let activeYear = null;       // the draft year currently open
 let tabbing = false;         // true while the user is tabbing through win inputs
-let poolReq = 0, histReq = 0; // latest-request-wins guards
-
-const STORE_KEY = 'draftlottery.history.v1';
+let poolReq = 0;             // latest-request-wins guard
+let saving = Promise.resolve(); // saves run strictly one after another, so the file never ends up out of order
 
 const $  = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -23,53 +24,140 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const drawYear = () => new Date().getFullYear() + 1;
 
-async function api(path, body) {
-  const res = await fetch(path, body === undefined ? undefined
-    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function api(path, method = 'GET', body) {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',               // sends the profile cookie
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
 
-/* ── History persistence (fails quietly if storage is blocked) ── */
-function loadHistory() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
-    if (Array.isArray(raw)) draftHistory = raw;
-  } catch { /* ignore */ }
-}
-function saveHistory() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(draftHistory)); } catch { /* ignore */ }
+/* ── Init / update ─────────────────────────────────────── */
+const EMPTY_RESULTS = $('#results-inner').innerHTML;
+
+/** Show one draft year's state (as returned by the server). */
+function applyState(state) {
+  ++poolReq;                                   // anything still in flight for another year is now stale
+  $('#profile-id').textContent = state.user.id;
+  years = state.years;
+  activeYear = state.active_year;
+  teams = state.standings.teams;
+  loser7v8 = state.standings.loser_7v8;
+  view = state.standings;
+  draftHistory = state.history;
+  hasDraw = !!state.last_draw;
+
+  document.title = `NBA 3-2-1 Draft Lottery · ${activeYear}`;
+  $('#save-banner').classList.remove('visible');
+  renderYears();
+  renderStandings();
+  renderPool();
+  renderHistory();
+  if (hasDraw) renderResults(state.last_draw.results, state.last_draw.year);
+  else $('#results-inner').innerHTML = EMPTY_RESULTS;
+  $('#sim-label').textContent = hasDraw ? 'Run Again' : 'Run Lottery';
 }
 
-/* ── Init / update ─────────────────────────────────────── */
+async function init() {
+  try { applyState(await api('/api/state')); }
+  catch (err) { showPoolError(err); }
+}
+
 async function resetToDefaults() {
+  const id = ++poolReq;
+  const year = activeYear;
   try {
-    const d = await api('/api/defaults');
-    teams = d.teams;
-    loser7v8 = d.loser_7v8;
-    await update();
+    await saving;
+    const data = await api(`/api/years/${year}/standings`, 'DELETE');
+    if (id !== poolReq) return;
+    teams = data.teams; loser7v8 = data.loser_7v8; view = data;
+    renderStandings(); renderPool();
   } catch (err) { showPoolError(err); }
 }
 
-/** Ask the backend for the current pool; render only if this is still the latest request. */
-async function update() {
+/** Save this year's standings (the server stores them in the user's file) and get the fresh pool back. */
+function update() {
   const id = ++poolReq;
+  const year = activeYear;
+  const snapshot = JSON.parse(JSON.stringify({ teams, loser_7v8: loser7v8 }));
+  saving = saving
+    .then(() => api(`/api/years/${year}/standings`, 'PUT', snapshot))
+    .then((data) => {
+      if (id !== poolReq) return;
+      view = data;
+      loser7v8 = data.loser_7v8;              // the server resolves a stale 7v8 pick
+      renderStandings();
+      renderPool();
+    })
+    .catch((err) => { if (id === poolReq) showPoolError(err); });
+  return saving;
+}
+
+/* ── Draft years ───────────────────────────────────────── */
+function renderYears() {
+  $('#year-select').innerHTML = years.map((y) => `<option value="${y}" ${y === activeYear ? 'selected' : ''}>${y}</option>`).join('');
+  const i = years.indexOf(activeYear);
+  $('#yr-prev').disabled = i <= 0;
+  $('#yr-next').disabled = i >= years.length - 1;
+  $('#yr-del').disabled = years.length <= 1;
+}
+
+/** Open a draft year (creating it if new). Pending saves finish first so nothing lands on the wrong year. */
+async function openYear(year) {
+  if (year === activeYear && years.includes(year)) return true;
   try {
-    const data = await api('/api/pool', { teams, loser_7v8: loser7v8 });
-    if (id !== poolReq) return;
-    view = data;
-    loser7v8 = data.loser_7v8;               // backend resolves a stale 7v8 pick
-    renderStandings();
-    renderPool();
+    await saving;
+    applyState(await api('/api/active-year', 'PUT', { year }));
+    return true;
   } catch (err) {
-    if (id === poolReq) showPoolError(err);
+    console.error(err);
+    alert(err.message);
+    renderYears();                             // snap the dropdown back
+    return false;
   }
 }
 
+$('#year-select').addEventListener('change', (e) => openYear(+e.target.value));
+$('#yr-prev').addEventListener('click', () => openYear(years[years.indexOf(activeYear) - 1]));
+$('#yr-next').addEventListener('click', () => openYear(years[years.indexOf(activeYear) + 1]));
+
+$('#yr-del').addEventListener('click', async () => {
+  if (years.length <= 1) return;
+  if (!confirm(`Remove the ${activeYear} draft? Its standings and draw are deleted. History is kept.`)) return;
+  try {
+    await saving;
+    applyState(await api(`/api/years/${activeYear}`, 'DELETE'));
+  } catch (err) { console.error(err); alert(err.message); }
+});
+
+const yearOverlay = $('#year-overlay');
+function openYearModal() {
+  $('#year-input').value = Math.min(2099, Math.max(...years) + 1);
+  yearOverlay.classList.add('open');
+  $('#year-input').focus();
+  $('#year-input').select();
+}
+const closeYearModal = () => yearOverlay.classList.remove('open');
+
+async function submitYearModal() {
+  const year = +$('#year-input').value;
+  if (!Number.isInteger(year) || year < 2000 || year > 2099) return alert('Enter a valid year (2000–2099).');
+  if (await openYear(year)) closeYearModal();
+}
+$('#yr-add').addEventListener('click', openYearModal);
+$('#year-x').addEventListener('click', closeYearModal);
+$('#year-cancel').addEventListener('click', closeYearModal);
+$('#year-submit').addEventListener('click', submitYearModal);
+yearOverlay.addEventListener('click', (e) => { if (e.target === yearOverlay) closeYearModal(); });
+$('#year-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitYearModal(); });
+
 function showPoolError(err) {
   console.error(err);
-  $('#pool-meta').textContent = `Could not load the lottery pool: ${err.message}`;
+  $('#pool-meta').textContent = err.message;
 }
 
 /* ── Tabs ──────────────────────────────────────────────── */
@@ -254,7 +342,29 @@ function renderPool() {
 /* ── Lottery ───────────────────────────────────────────── */
 const simBtn = $('#sim-btn');
 
+function renderResults(results, year) {
+  const head = `<div class="results-head"><span>${year} Draft</span><span>${results.length} picks</span></div>`;
+  $('#results-inner').innerHTML = head + results.map((r, i) => {
+    const z = ZONES[r.zone] || ZONES.playin;
+    const c = r.constraint || {};
+    const cls = r.pick === 1 ? 'first top' : r.pick <= 5 ? 'top' : '';
+    const note = c.blocked ? `<div class="pick-note block">⛔ ${esc(c.reason)}</div>`
+               : c.warning ? `<div class="pick-note warn">⚠ ${esc(c.warning)}</div>` : '';
+    return `<div class="pick ${cls}" style="--i:${i}">
+      <div class="pick-n">${r.pick}</div>
+      <div>
+        <div class="pick-label">Pick</div>
+        <div class="pick-team">${esc(r.team)}</div>
+        <div class="pick-sub">${r.conf === 'E' ? 'East' : 'West'} · ${r.wins}W · ${r.balls} ball${r.balls !== 1 ? 's' : ''}</div>
+      </div>
+      <span class="tag ${z.tag}">${z.short}</span>
+      ${note}
+    </div>`;
+  }).join('');
+}
+
 async function runLottery() {
+  const year = activeYear;
   simBtn.disabled = true;
   $('#sim-label').textContent = 'Drawing…';
   switchTab('results');
@@ -262,98 +372,65 @@ async function runLottery() {
   wrap.innerHTML = `<div class="drawing"><div class="dots"><i></i><i></i><i></i></div><div class="empty-sub">Drawing balls…</div></div>`;
 
   try {
-    const year = drawYear();
+    await saving;                              // the draw uses the standings saved on the server
     const [{ results }] = await Promise.all([
-      api('/api/lottery', { teams, loser_7v8: loser7v8, history: draftHistory, year }),
-      sleep(700), // short suspense beat
+      api(`/api/years/${year}/lottery`, 'POST'),
+      sleep(700),                              // short suspense beat
     ]);
-    lastResult = results; lastYear = year;
-
-    wrap.innerHTML = results.map((r, i) => {
-      const z = ZONES[r.zone] || ZONES.playin;
-      const c = r.constraint || {};
-      const cls = r.pick === 1 ? 'first top' : r.pick <= 5 ? 'top' : '';
-      const note = c.blocked ? `<div class="pick-note block">⛔ ${esc(c.reason)}</div>`
-                 : c.warning ? `<div class="pick-note warn">⚠ ${esc(c.warning)}</div>` : '';
-      return `<div class="pick ${cls}" style="--i:${i}">
-        <div class="pick-n">${r.pick}</div>
-        <div>
-          <div class="pick-label">Pick</div>
-          <div class="pick-team">${esc(r.team)}</div>
-          <div class="pick-sub">${r.conf === 'E' ? 'East' : 'West'} · ${r.wins}W · ${r.balls} ball${r.balls !== 1 ? 's' : ''}</div>
-        </div>
-        <span class="tag ${z.tag}">${z.short}</span>
-        ${note}
-      </div>`;
-    }).join('');
-
+    if (year !== activeYear) return;           // the user moved to another draft year meanwhile
+    hasDraw = true;
+    renderResults(results, year);
+    $('#save-text').textContent = `Save the ${year} draw to history?`;
     $('#save-banner').classList.add('visible');
   } catch (err) {
     console.error(err);
-    wrap.innerHTML = `<div class="empty"><div class="empty-title">Something went wrong</div><div class="empty-sub">${esc(err.message)}</div></div>`;
+    if (year === activeYear) wrap.innerHTML = `<div class="empty"><div class="empty-title">Something went wrong</div><div class="empty-sub">${esc(err.message)}</div></div>`;
   } finally {
     simBtn.disabled = false;
-    $('#sim-label').textContent = 'Run Again';
+    if (year === activeYear) $('#sim-label').textContent = hasDraw ? 'Run Again' : 'Run Lottery';
   }
 }
 simBtn.addEventListener('click', runLottery);
 $$('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
-/* ── History ───────────────────────────────────────────── */
-function addToHistory(entry) {
-  draftHistory = draftHistory.filter((h) => h.year !== entry.year);
-  draftHistory.push(entry);
-  draftHistory.sort((a, b) => b.year - a.year);
-  saveHistory();
-  renderHistory();
+/* ── History (stored in the user's file; the server flags every pick) ── */
+const EMPTY_HISTORY = `<div class="empty"><div class="empty-num" style="font-size:90px">0</div>
+  <div class="empty-title">No history</div>
+  <div class="empty-sub">Run a lottery or add a past year to start tracking the rules.</div></div>`;
+
+function renderHistory() {
+  $('#history-body').innerHTML = !draftHistory.length ? EMPTY_HISTORY : draftHistory.map((entry) => {
+    const rows = entry.top.map((r) => {
+      const flag = r.flag === 'blocked' ? '<span class="tag tag-solid-red">Blocked</span>'
+                 : r.flag === 'watch' ? '<span class="tag tag-blue">Watch</span>' : '';
+      return `<div class="h-row"><span class="h-num">${r.pick}</span><span>${esc(r.team)}</span>${flag}</div>`;
+    }).join('');
+    return `<div class="h-entry"><div class="h-head"><span class="h-year">${entry.year} Draft</span>
+      <button class="h-del" type="button" data-del="${entry.year}" aria-label="Remove ${entry.year}">✕</button></div>${rows}</div>`;
+  }).join('');
 }
 
-$('#btn-save').addEventListener('click', () => {
-  if (!lastResult) return;
-  const picks = {};
-  lastResult.forEach((r) => { picks[r.team] = r.pick; });
-  addToHistory({ year: lastYear, picks });
-  $('#save-banner').classList.remove('visible');
+async function changeHistory(path, method, body) {
+  try {
+    draftHistory = (await api(path, method, body)).history;
+    renderHistory();
+    return true;
+  } catch (err) {
+    console.error(err);
+    alert(err.message);
+    return false;
+  }
+}
+
+$('#btn-save').addEventListener('click', async () => {
+  if (await changeHistory(`/api/years/${activeYear}/save-draw`, 'POST')) $('#save-banner').classList.remove('visible');
 });
 $('#btn-dismiss').addEventListener('click', () => $('#save-banner').classList.remove('visible'));
 
 $('#history-body').addEventListener('click', (e) => {
   const del = e.target.closest('[data-del]');
-  if (!del) return;
-  draftHistory = draftHistory.filter((h) => h.year !== +del.dataset.del);
-  saveHistory();
-  renderHistory();
+  if (del) changeHistory(`/api/history/${+del.dataset.del}`, 'DELETE');
 });
-
-const EMPTY_HISTORY = `<div class="empty"><div class="empty-num" style="font-size:90px">0</div>
-  <div class="empty-title">No history</div>
-  <div class="empty-sub">Run a lottery or add a past year to start tracking the rules.</div></div>`;
-
-/** The backend validates the history and flags each pick with the same rules the draw uses. */
-async function renderHistory() {
-  const body = $('#history-body');
-  if (!draftHistory.length) { body.innerHTML = EMPTY_HISTORY; return; }
-  const id = ++histReq;
-  try {
-    const { history } = await api('/api/history', { history: draftHistory });
-    if (id !== histReq) return;
-    body.innerHTML = history.map((entry) => {
-      const rows = entry.top.map((r) => {
-        const flag = r.flag === 'blocked' ? '<span class="tag tag-solid-red">Blocked</span>'
-                   : r.flag === 'watch' ? '<span class="tag tag-blue">Watch</span>' : '';
-        return `<div class="h-row"><span class="h-num">${r.pick}</span><span>${esc(r.team)}</span>${flag}</div>`;
-      }).join('');
-      return `<div class="h-entry"><div class="h-head"><span class="h-year">${entry.year} Draft</span>
-        <button class="h-del" type="button" data-del="${entry.year}" aria-label="Remove ${entry.year}">✕</button></div>${rows}</div>`;
-    }).join('');
-  } catch (err) {
-    if (id !== histReq) return;
-    console.error(err);
-    // stored history was rejected (e.g. edited by hand): start clean rather than stay broken
-    draftHistory = []; saveHistory();
-    body.innerHTML = EMPTY_HISTORY;
-  }
-}
 
 /* ── Modal ─────────────────────────────────────────────── */
 const overlay = $('#modal-overlay');
@@ -362,13 +439,13 @@ function openModal() {
   const opts = ['—', ...teams.map((t) => t.team)].map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
   $('#modal-picks').innerHTML = [1, 2, 3, 4, 5, 6].map((p) =>
     `<div class="modal-pick"><span>${p}</span><select class="modal-sel" id="modal-pick-${p}" aria-label="Pick ${p}">${opts}</select></div>`).join('');
-  $('#modal-year').value = '';
+  $('#modal-year').value = activeYear - 1;
   overlay.classList.add('open');
   $('#modal-year').focus();
 }
 const closeModal = () => overlay.classList.remove('open');
 
-function submitModal() {
+async function submitModal() {
   const year = +$('#modal-year').value;
   if (!Number.isInteger(year) || year < 2000 || year > 2099) return alert('Enter a valid year (2000–2099).');
   const picks = {};
@@ -380,8 +457,7 @@ function submitModal() {
     }
   }
   if (!Object.keys(picks).length) return alert('Enter at least one pick.');
-  addToHistory({ year, picks });
-  closeModal();
+  if (await changeHistory(`/api/history/${year}`, 'PUT', { picks })) closeModal();
 }
 
 $('#btn-add-year').addEventListener('click', openModal);
@@ -389,9 +465,7 @@ $('#modal-x').addEventListener('click', closeModal);
 $('#modal-cancel').addEventListener('click', closeModal);
 $('#modal-submit').addEventListener('click', submitModal);
 overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeYearModal(); } });
 
 /* ── Go ────────────────────────────────────────────────── */
-loadHistory();
-renderHistory();
-resetToDefaults();
+init();

@@ -1,6 +1,5 @@
 """Request validation — nothing from the client reaches the lottery logic unchecked."""
 import re
-from datetime import date
 
 _INT_RE = re.compile(r"^-?\d+$")
 
@@ -69,6 +68,28 @@ def parse_losers(raw):
     return {c: raw[c] if isinstance(raw.get(c), str) else None for c in ("E", "W")}
 
 
+def parse_picks(raw, label="picks"):
+    """{team: pick} with picks as whole numbers 1-30."""
+    if not isinstance(raw, dict):
+        raise ValidationError(f"{label}.picks must be an object")
+    if not 0 < len(raw) <= 30:
+        raise ValidationError(f"{label}.picks must have between 1 and 30 entries")
+    picks = {}
+    for team, p in raw.items():
+        n = _to_int(p)
+        if n is None or not 1 <= n <= 30:
+            raise ValidationError(f"{label}: pick for {team} must be 1-30")
+        picks[str(team)[:60]] = n
+    return picks
+
+
+def parse_year_value(raw):
+    year = _to_int(raw)
+    if year is None or not 1947 <= year <= 2200:
+        raise ValidationError("year is invalid")
+    return year
+
+
 def parse_history(raw):
     if raw is None:
         return []
@@ -84,26 +105,7 @@ def parse_history(raw):
             raise ValidationError(f"history has duplicate year {year}")
         years.add(year)
 
-        picks_raw = h.get("picks")
-        if not isinstance(picks_raw, dict):
-            raise ValidationError(f"history[{i}].picks must be an object")
-        if len(picks_raw) > 30:
-            raise ValidationError(f"history[{i}].picks has too many entries")
-        picks = {}
-        for team, p in picks_raw.items():
-            n = _to_int(p)
-            if n is None or not 1 <= n <= 30:
-                raise ValidationError(f"history[{i}]: pick for {team} must be 1-30")
-            picks[str(team)] = n
+        picks = parse_picks(h.get("picks"), f"history[{i}]")
         history.append({"year": year, "picks": picks})
 
     return sorted(history, key=lambda h: -h["year"])
-
-
-def parse_year(raw, history):
-    if raw is None:
-        return history[0]["year"] + 1 if history else date.today().year + 1
-    year = _to_int(raw)
-    if year is None or not 1947 <= year <= 2200:
-        raise ValidationError("year is invalid")
-    return year
