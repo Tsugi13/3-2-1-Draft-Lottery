@@ -1,5 +1,6 @@
 import copy
 import unittest
+from datetime import date
 
 import functions as fn
 
@@ -123,6 +124,14 @@ class AnnotateHistoryTests(unittest.TestCase):
         self.assertEqual(out[0]["top"][0]["flag"], "blocked")      # back-to-back #1
         self.assertEqual([r["pick"] for r in out[2]["top"]], [1, 2])  # sorted by pick
         self.assertIsNone(out[2]["top"][0]["flag"])
+
+
+class DefaultDraftYearTests(unittest.TestCase):
+    def test_this_year_until_june_next_year_after(self):
+        self.assertEqual(fn.default_draft_year(date(2027, 1, 15)), 2027)
+        self.assertEqual(fn.default_draft_year(date(2027, 6, 30)), 2027)
+        self.assertEqual(fn.default_draft_year(date(2027, 7, 1)), 2028)
+        self.assertEqual(fn.default_draft_year(date(2026, 12, 5)), 2027)
 
 
 if __name__ == "__main__":

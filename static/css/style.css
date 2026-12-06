@@ -51,13 +51,6 @@ button:disabled { cursor: default; }
 .brand-title { font-family: var(--display); font-weight: 700; font-size: 22px; letter-spacing: .04em; text-transform: uppercase; }
 .brand-sub { font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--g500); font-weight: 500; margin-top: 2px; }
 
-.pills { display: flex; gap: 8px; }
-.pill {
-  font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
-  padding: 6px 12px; border: 1.5px solid var(--ink); border-radius: 999px;
-}
-.pill-solid { background: var(--ink); color: var(--paper); }
-
 /* ── Layout ──────────────────────────────────────────── */
 .layout {
   display: grid;
@@ -249,6 +242,23 @@ button:disabled { cursor: default; }
 .h-num { font-family: var(--display); font-weight: 800; font-size: 20px; color: var(--blue); }
 .h-row:first-child .h-num { color: var(--red); }
 
+/* ── Draft year switcher ─────────────────────────────── */
+.year-switch { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 16px; border: 2px solid var(--ink); border-radius: 999px; background: var(--paper); }
+.year-label { font-size: 10px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--g500); margin-right: 6px; }
+#year-select { font: 800 24px/1 var(--display); letter-spacing: .04em; color: var(--ink); background: transparent; border: 0; padding: 2px 4px; cursor: pointer; appearance: none; -webkit-appearance: none; text-align: center; min-width: 4.2ch; }
+#year-select:focus-visible { outline: 2px solid var(--blue); border-radius: 6px; }
+.yr-btn { width: 30px; height: 30px; border-radius: 50%; font: 600 18px/1 var(--body); display: grid; place-items: center; transition: background .15s, color .15s; }
+.yr-btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+.yr-btn:disabled { opacity: .25; }
+#yr-add { background: var(--ink); color: var(--paper); font-size: 20px; }
+#yr-add:hover { background: var(--red); }
+.yr-del { font-size: 12px; color: var(--g500); }
+.yr-del:hover:not(:disabled) { background: var(--red); }
+.yr-sep { width: 1.5px; height: 20px; background: var(--g300); margin: 0 4px; }
+.results-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 2px solid var(--ink); font-family: var(--display); font-weight: 800; font-size: 22px; letter-spacing: .08em; text-transform: uppercase; }
+.results-head span:last-child { font: 500 12px var(--body); letter-spacing: 0; text-transform: none; color: var(--g500); }
+.modal-hint { margin-top: 12px; font-size: 12px; color: var(--g500); line-height: 1.5; }
+
 /* ── Profile ─────────────────────────────────────────── */
 .profile-note { display: flex; align-items: center; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--g100); font-size: 11px; color: var(--g500); background: var(--paper); }
 .profile-note code { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); letter-spacing: .04em; }
@@ -280,7 +290,8 @@ button:disabled { cursor: default; }
 }
 @media (max-width: 760px) {
   .topbar { padding: 0 16px; }
-  .brand-text, .pill:not(.pill-solid) { display: none; }
+  .brand-text, .year-label { display: none; }
+  .year-switch { padding-left: 8px; }
   .layout { grid-template-columns: 1fr; }
   .pane { height: auto; border-right: 0; border-bottom: 2px solid var(--ink); }
   .pane-scroll { overflow: visible; }

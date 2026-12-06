@@ -12,6 +12,8 @@ let loser7v8 = {};
 let draftHistory = [];       // annotated entries from the server: [{ year, picks, top: [{team, pick, flag}] }]
 let view = null;             // latest standings analysis from the server (enriched + pool)
 let hasDraw = false;
+let years = [];              // this user's draft years, ascending
+let activeYear = null;       // the draft year currently open
 let tabbing = false;         // true while the user is tabbing through win inputs
 let poolReq = 0;             // latest-request-wins guard
 let saving = Promise.resolve(); // saves run strictly one after another, so the file never ends up out of order
@@ -35,38 +37,55 @@ async function api(path, method = 'GET', body) {
 }
 
 /* ── Init / update ─────────────────────────────────────── */
+const EMPTY_RESULTS = $('#results-inner').innerHTML;
+
+/** Show one draft year's state (as returned by the server). */
+function applyState(state) {
+  ++poolReq;                                   // anything still in flight for another year is now stale
+  $('#profile-id').textContent = state.user.id;
+  years = state.years;
+  activeYear = state.active_year;
+  teams = state.standings.teams;
+  loser7v8 = state.standings.loser_7v8;
+  view = state.standings;
+  draftHistory = state.history;
+  hasDraw = !!state.last_draw;
+
+  document.title = `NBA 3-2-1 Draft Lottery · ${activeYear}`;
+  $('#save-banner').classList.remove('visible');
+  renderYears();
+  renderStandings();
+  renderPool();
+  renderHistory();
+  if (hasDraw) renderResults(state.last_draw.results, state.last_draw.year);
+  else $('#results-inner').innerHTML = EMPTY_RESULTS;
+  $('#sim-label').textContent = hasDraw ? 'Run Again' : 'Run Lottery';
+}
+
 async function init() {
-  try {
-    const state = await api('/api/state');
-    $('#profile-id').textContent = state.user.id;
-    teams = state.standings.teams;
-    loser7v8 = state.standings.loser_7v8;
-    view = state.standings;
-    draftHistory = state.history;
-    renderStandings();
-    renderPool();
-    renderHistory();
-    if (state.last_draw) { hasDraw = true; renderResults(state.last_draw.results); $('#sim-label').textContent = 'Run Again'; }
-  } catch (err) { showPoolError(err); }
+  try { applyState(await api('/api/state')); }
+  catch (err) { showPoolError(err); }
 }
 
 async function resetToDefaults() {
   const id = ++poolReq;
+  const year = activeYear;
   try {
     await saving;
-    const data = await api('/api/standings', 'DELETE');
+    const data = await api(`/api/years/${year}/standings`, 'DELETE');
     if (id !== poolReq) return;
     teams = data.teams; loser7v8 = data.loser_7v8; view = data;
     renderStandings(); renderPool();
   } catch (err) { showPoolError(err); }
 }
 
-/** Save the standings (the server stores them in this user's file) and get the fresh pool back. */
+/** Save this year's standings (the server stores them in the user's file) and get the fresh pool back. */
 function update() {
   const id = ++poolReq;
+  const year = activeYear;
   const snapshot = JSON.parse(JSON.stringify({ teams, loser_7v8: loser7v8 }));
   saving = saving
-    .then(() => api('/api/standings', 'PUT', snapshot))
+    .then(() => api(`/api/years/${year}/standings`, 'PUT', snapshot))
     .then((data) => {
       if (id !== poolReq) return;
       view = data;
@@ -77,6 +96,64 @@ function update() {
     .catch((err) => { if (id === poolReq) showPoolError(err); });
   return saving;
 }
+
+/* ── Draft years ───────────────────────────────────────── */
+function renderYears() {
+  $('#year-select').innerHTML = years.map((y) => `<option value="${y}" ${y === activeYear ? 'selected' : ''}>${y}</option>`).join('');
+  const i = years.indexOf(activeYear);
+  $('#yr-prev').disabled = i <= 0;
+  $('#yr-next').disabled = i >= years.length - 1;
+  $('#yr-del').disabled = years.length <= 1;
+}
+
+/** Open a draft year (creating it if new). Pending saves finish first so nothing lands on the wrong year. */
+async function openYear(year) {
+  if (year === activeYear && years.includes(year)) return true;
+  try {
+    await saving;
+    applyState(await api('/api/active-year', 'PUT', { year }));
+    return true;
+  } catch (err) {
+    console.error(err);
+    alert(err.message);
+    renderYears();                             // snap the dropdown back
+    return false;
+  }
+}
+
+$('#year-select').addEventListener('change', (e) => openYear(+e.target.value));
+$('#yr-prev').addEventListener('click', () => openYear(years[years.indexOf(activeYear) - 1]));
+$('#yr-next').addEventListener('click', () => openYear(years[years.indexOf(activeYear) + 1]));
+
+$('#yr-del').addEventListener('click', async () => {
+  if (years.length <= 1) return;
+  if (!confirm(`Remove the ${activeYear} draft? Its standings and draw are deleted. History is kept.`)) return;
+  try {
+    await saving;
+    applyState(await api(`/api/years/${activeYear}`, 'DELETE'));
+  } catch (err) { console.error(err); alert(err.message); }
+});
+
+const yearOverlay = $('#year-overlay');
+function openYearModal() {
+  $('#year-input').value = Math.min(2099, Math.max(...years) + 1);
+  yearOverlay.classList.add('open');
+  $('#year-input').focus();
+  $('#year-input').select();
+}
+const closeYearModal = () => yearOverlay.classList.remove('open');
+
+async function submitYearModal() {
+  const year = +$('#year-input').value;
+  if (!Number.isInteger(year) || year < 2000 || year > 2099) return alert('Enter a valid year (2000–2099).');
+  if (await openYear(year)) closeYearModal();
+}
+$('#yr-add').addEventListener('click', openYearModal);
+$('#year-x').addEventListener('click', closeYearModal);
+$('#year-cancel').addEventListener('click', closeYearModal);
+$('#year-submit').addEventListener('click', submitYearModal);
+yearOverlay.addEventListener('click', (e) => { if (e.target === yearOverlay) closeYearModal(); });
+$('#year-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitYearModal(); });
 
 function showPoolError(err) {
   console.error(err);
@@ -265,8 +342,9 @@ function renderPool() {
 /* ── Lottery ───────────────────────────────────────────── */
 const simBtn = $('#sim-btn');
 
-function renderResults(results) {
-  $('#results-inner').innerHTML = results.map((r, i) => {
+function renderResults(results, year) {
+  const head = `<div class="results-head"><span>${year} Draft</span><span>${results.length} picks</span></div>`;
+  $('#results-inner').innerHTML = head + results.map((r, i) => {
     const z = ZONES[r.zone] || ZONES.playin;
     const c = r.constraint || {};
     const cls = r.pick === 1 ? 'first top' : r.pick <= 5 ? 'top' : '';
@@ -286,6 +364,7 @@ function renderResults(results) {
 }
 
 async function runLottery() {
+  const year = activeYear;
   simBtn.disabled = true;
   $('#sim-label').textContent = 'Drawing…';
   switchTab('results');
@@ -295,18 +374,20 @@ async function runLottery() {
   try {
     await saving;                              // the draw uses the standings saved on the server
     const [{ results }] = await Promise.all([
-      api('/api/lottery', 'POST', { year: drawYear() }),
+      api(`/api/years/${year}/lottery`, 'POST'),
       sleep(700),                              // short suspense beat
     ]);
+    if (year !== activeYear) return;           // the user moved to another draft year meanwhile
     hasDraw = true;
-    renderResults(results);
+    renderResults(results, year);
+    $('#save-text').textContent = `Save the ${year} draw to history?`;
     $('#save-banner').classList.add('visible');
   } catch (err) {
     console.error(err);
-    wrap.innerHTML = `<div class="empty"><div class="empty-title">Something went wrong</div><div class="empty-sub">${esc(err.message)}</div></div>`;
+    if (year === activeYear) wrap.innerHTML = `<div class="empty"><div class="empty-title">Something went wrong</div><div class="empty-sub">${esc(err.message)}</div></div>`;
   } finally {
     simBtn.disabled = false;
-    $('#sim-label').textContent = hasDraw ? 'Run Again' : 'Run Lottery';
+    if (year === activeYear) $('#sim-label').textContent = hasDraw ? 'Run Again' : 'Run Lottery';
   }
 }
 simBtn.addEventListener('click', runLottery);
@@ -342,7 +423,7 @@ async function changeHistory(path, method, body) {
 }
 
 $('#btn-save').addEventListener('click', async () => {
-  if (await changeHistory('/api/history/save-draw', 'POST')) $('#save-banner').classList.remove('visible');
+  if (await changeHistory(`/api/years/${activeYear}/save-draw`, 'POST')) $('#save-banner').classList.remove('visible');
 });
 $('#btn-dismiss').addEventListener('click', () => $('#save-banner').classList.remove('visible'));
 
@@ -358,7 +439,7 @@ function openModal() {
   const opts = ['—', ...teams.map((t) => t.team)].map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
   $('#modal-picks').innerHTML = [1, 2, 3, 4, 5, 6].map((p) =>
     `<div class="modal-pick"><span>${p}</span><select class="modal-sel" id="modal-pick-${p}" aria-label="Pick ${p}">${opts}</select></div>`).join('');
-  $('#modal-year').value = '';
+  $('#modal-year').value = activeYear - 1;
   overlay.classList.add('open');
   $('#modal-year').focus();
 }
@@ -384,7 +465,7 @@ $('#modal-x').addEventListener('click', closeModal);
 $('#modal-cancel').addEventListener('click', closeModal);
 $('#modal-submit').addEventListener('click', submitModal);
 overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeYearModal(); } });
 
 /* ── Go ────────────────────────────────────────────────── */
 init();

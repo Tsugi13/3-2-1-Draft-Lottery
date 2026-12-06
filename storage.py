@@ -8,8 +8,9 @@ Identity
     nothing a client sends can be used as a path.
 
 Layout
-    <data_dir>/<sha256(key)>.json      {"version", "created_at", "updated_at",
-                                         "standings", "history", "last_draw"}
+    <data_dir>/<sha256(key)>.json      {"version", "created_at", "updated_at", "active_year",
+                                         "drafts": {"2027": {"standings", "last_draw"}, ...},
+                                         "history": [...]}
 
 Safety
     * Writes are atomic (temp file + os.replace): a crash never leaves a half-written file.
@@ -30,7 +31,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+import functions as fn
+
+SCHEMA_VERSION = 2
 KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}")        # token_urlsafe(32) is always exactly 43 chars
 _LOCK_STRIPES = 64
 
@@ -68,10 +71,26 @@ def empty_record():
         "version": SCHEMA_VERSION,
         "created_at": None,
         "updated_at": None,
-        "standings": None,     # {"teams": [...], "loser_7v8": {...}}; None = defaults
-        "history": [],         # [{"year": int, "picks": {team: pick}}], newest first
-        "last_draw": None,     # {"year": int, "drawn_at": str, "results": [...]}
+        "active_year": None,   # the draft year the user last had open
+        "drafts": {},          # {"2027": {"standings": {...}|None, "last_draw": {...}|None}} — one entry per draft year
+        "history": [],         # [{"year": int, "picks": {team: pick}}], newest first — shared by every draft year
     }
+
+
+def migrate(raw):
+    """Fill missing fields and upgrade older files (v1 kept one set of standings and one draw per user)."""
+    record = {**empty_record(), **raw}
+    if raw.get("version", 1) < 2:
+        standings, last_draw = raw.get("standings"), raw.get("last_draw")
+        record.pop("standings", None)
+        record.pop("last_draw", None)
+        if standings or last_draw:
+            year = last_draw.get("year") if isinstance(last_draw, dict) else None
+            year = year if isinstance(year, int) else fn.default_draft_year()
+            record["drafts"] = {str(year): {"standings": standings, "last_draw": last_draw}}
+            record["active_year"] = year
+    record["version"] = SCHEMA_VERSION
+    return record
 
 
 class UserStore:
@@ -109,7 +128,7 @@ class UserStore:
             except OSError:
                 pass
             return empty_record()
-        return {**empty_record(), **data}          # fills any key an older/hand-edited file lacks
+        return migrate(data)                       # fills any key an older/hand-edited file lacks
 
     def load(self, key):
         """The user's record (an empty one if they have no file yet). Never creates a file."""

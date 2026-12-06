@@ -12,6 +12,7 @@ Team model (dict): {"team": str, "wins": int 0-82, "conf": "E"|"W", "order": int
 """
 import math
 import random
+from datetime import date
 
 CONFS = ("E", "W")
 
@@ -54,6 +55,12 @@ DEFAULT_7V8_LOSERS = {"E": "Philadelphia 76ers", "W": "Phoenix Suns"}
 
 # OS-level randomness: unpredictable and unbiased, plenty fast for 16 draws.
 _SYSTEM_RANDOM = random.SystemRandom()
+
+
+def default_draft_year(today=None):
+    """The draft a new profile starts on: this year's until June, next year's after."""
+    today = today or date.today()
+    return today.year + (1 if today.month > 6 else 0)
 
 
 def get_default_teams():

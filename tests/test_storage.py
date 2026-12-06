@@ -90,7 +90,35 @@ class StorageTests(unittest.TestCase):
     def test_missing_fields_are_filled_in(self):
         key = st.new_key()
         (self.dir / (st.user_id(key) + ".json")).write_text('{"history": []}')
-        self.assertIn("standings", self.store.load(key))
+        rec = self.store.load(key)
+        self.assertEqual((rec["drafts"], rec["active_year"], rec["version"]), ({}, None, st.SCHEMA_VERSION))
+
+    def test_v1_file_is_upgraded_to_per_year_drafts(self):
+        key = st.new_key()
+        standings = {"teams": [{"team": "A"}], "loser_7v8": {"E": "x", "W": "y"}}
+        old = {"version": 1, "created_at": "t0", "updated_at": "t1", "standings": standings,
+               "history": [{"year": 2026, "picks": {"A": 1}}],
+               "last_draw": {"year": 2027, "drawn_at": "t", "results": []}}
+        path = self.dir / (st.user_id(key) + ".json")
+        path.write_text(json.dumps(old))
+
+        rec = self.store.load(key)
+        self.assertEqual(rec["version"], 2)
+        self.assertEqual(rec["active_year"], 2027)
+        self.assertEqual(rec["drafts"]["2027"]["standings"], standings)
+        self.assertEqual(rec["drafts"]["2027"]["last_draw"]["year"], 2027)
+        self.assertNotIn("standings", rec)
+        self.assertNotIn("last_draw", rec)
+        self.assertEqual(rec["history"][0]["year"], 2026)
+        self.assertEqual(rec["created_at"], "t0")
+
+        self.store.update(key, lambda r: None)                       # the next save writes the new format
+        self.assertEqual(json.loads(path.read_text())["version"], 2)
+
+    def test_v1_file_with_no_standings_or_draw_gets_no_draft(self):
+        key = st.new_key()
+        (self.dir / (st.user_id(key) + ".json")).write_text('{"version": 1, "history": []}')
+        self.assertEqual(self.store.load(key)["drafts"], {})
 
     def test_user_cap(self):
         for _ in range(3):

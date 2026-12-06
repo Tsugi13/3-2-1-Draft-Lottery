@@ -1,6 +1,5 @@
 """Request validation — nothing from the client reaches the lottery logic unchecked."""
 import re
-from datetime import date
 
 _INT_RE = re.compile(r"^-?\d+$")
 
@@ -110,12 +109,3 @@ def parse_history(raw):
         history.append({"year": year, "picks": picks})
 
     return sorted(history, key=lambda h: -h["year"])
-
-
-def parse_year(raw, history):
-    if raw is None:
-        return history[0]["year"] + 1 if history else date.today().year + 1
-    year = _to_int(raw)
-    if year is None or not 1947 <= year <= 2200:
-        raise ValidationError("year is invalid")
-    return year

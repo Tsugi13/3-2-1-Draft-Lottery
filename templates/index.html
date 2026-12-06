@@ -21,9 +21,14 @@
       <span class="brand-sub">NBA · Simulator</span>
     </div>
   </div>
-  <div class="pills">
-    <span class="pill">2025–26 Season</span>
-    <span class="pill pill-solid">2027 Draft</span>
+  <div class="year-switch" role="group" aria-label="Draft year">
+    <span class="year-label">Draft</span>
+    <button class="yr-btn" id="yr-prev" type="button" aria-label="Previous draft year">‹</button>
+    <select id="year-select" aria-label="Draft year"></select>
+    <button class="yr-btn" id="yr-next" type="button" aria-label="Next draft year">›</button>
+    <span class="yr-sep" aria-hidden="true"></span>
+    <button class="yr-btn" id="yr-add" type="button" aria-label="Add a draft year" title="Add a draft year">+</button>
+    <button class="yr-btn yr-del" id="yr-del" type="button" aria-label="Remove this draft year" title="Remove this draft year">✕</button>
   </div>
 </header>
 
@@ -111,7 +116,7 @@
     </div>
 
     <div class="save-banner" id="save-banner">
-      <span>Save last draw to history?</span>
+      <span id="save-text">Save last draw to history?</span>
       <div class="save-actions">
         <button class="btn btn-solid btn-xs" id="btn-save" type="button">Save</button>
         <button class="btn btn-ghost btn-xs" id="btn-dismiss" type="button" aria-label="Dismiss">✕</button>
@@ -143,6 +148,25 @@
     <div class="modal-foot">
       <button class="btn btn-ghost" id="modal-cancel" type="button">Cancel</button>
       <button class="btn btn-solid" id="modal-submit" type="button">Add to history</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADD DRAFT YEAR -->
+<div class="overlay" id="year-overlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="year-modal-title">
+    <div class="modal-head">
+      <h3 id="year-modal-title">Add draft year</h3>
+      <button class="btn btn-ghost btn-xs" id="year-x" type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field-label" for="year-input">Draft year</label>
+      <input class="input" id="year-input" type="number" min="2000" max="2099" placeholder="e.g. 2028">
+      <p class="modal-hint">Each draft year keeps its own standings and draw. History is shared, so protection rules carry over from one year to the next.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" id="year-cancel" type="button">Cancel</button>
+      <button class="btn btn-solid" id="year-submit" type="button">Open year</button>
     </div>
   </div>
 </div>

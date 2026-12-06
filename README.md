@@ -3,8 +3,10 @@
 Simulator for the NBA's new 3-2-1 draft lottery. Python/Flask backend, vanilla JS front-end.
 Design: black & white with NBA red (`#C8102E`) and blue (`#1D428A`).
 
-Every visitor gets their own private profile: their standings, draft history and last draw are
-saved to a JSON file on the server and found again through a cookie.
+Every visitor gets their own private profile, saved to a JSON file on the server and found again through a
+cookie. A profile can hold **several draft years** (switch, add and remove them from the header); each year
+keeps its own standings and draw, while the draft history is shared so the protection rules carry from one
+draft to the next.
 
 ## Setup
 
@@ -44,11 +46,19 @@ browser ── cookie "lottery_key" = random 256-bit token ──▶ server
   written the first time the user saves something.
 - **What a file holds:**
   ```json
-  { "version": 1, "created_at": "…", "updated_at": "…",
-    "standings": { "teams": [ … ], "loser_7v8": { "E": "…", "W": "…" } },
-    "history":   [ { "year": 2026, "picks": { "Team": 1 } } ],
-    "last_draw": { "year": 2027, "drawn_at": "…", "results": [ … ] } }
+  { "version": 2, "created_at": "…", "updated_at": "…", "active_year": 2027,
+    "drafts": {
+      "2027": { "standings": { "teams": [ … ], "loser_7v8": { "E": "…", "W": "…" } },
+                "last_draw": { "year": 2027, "drawn_at": "…", "results": [ … ] } },
+      "2028": { "standings": null, "last_draw": null }
+    },
+    "history": [ { "year": 2026, "picks": { "Team": 1 } } ] }
   ```
+  `standings: null` means "the default standings". Files from the first (single-year) version are upgraded
+  automatically the next time they're read.
+- **Draft years.** A new profile opens on the current draft (this year's until June, next year's after). Adding a
+  year gives it fresh default standings; removing one deletes its standings and draw but keeps history. A profile
+  keeps up to 20 draft years and always at least one.
 - **Writes are atomic** (temp file + rename), so a crash can't leave a half-written file; a corrupt file is moved
   aside to `*.corrupt` and that user simply starts clean.
 - **Losing the cookie = losing the profile.** Clearing cookies or switching browser/device starts a new profile.
@@ -75,13 +85,15 @@ browser ── cookie "lottery_key" = random 256-bit token ──▶ server
 ## API
 | Method | Path | |
 |---|---|---|
-| GET | `/api/state` | standings + pool, history, last draw, profile label (read-only) |
-| PUT | `/api/standings` | save standings, returns the new pool |
-| DELETE | `/api/standings` | back to the default standings |
-| POST | `/api/lottery` | draw with *this user's* saved standings and history; stores the result |
-| PUT | `/api/history/<year>` | add/replace a year (`{"picks": {team: pick}}`) |
-| DELETE | `/api/history/<year>` | remove a year |
-| POST | `/api/history/save-draw` | move the last draw into history |
+| GET | `/api/state[?year=Y]` | one draft year: standings + pool, last draw, plus the year list, history and profile label (read-only) |
+| PUT | `/api/active-year` | `{"year": Y}` open a draft year, creating it if new; remembered across visits |
+| DELETE | `/api/years/<year>` | remove a draft year (history is kept; the last one can't be removed) |
+| PUT | `/api/years/<year>/standings` | save that year's standings, returns the new pool |
+| DELETE | `/api/years/<year>/standings` | back to the default standings |
+| POST | `/api/years/<year>/lottery` | draw that year with the user's saved standings and history; stores the result |
+| POST | `/api/years/<year>/save-draw` | move that year's draw into history |
+| PUT | `/api/history/<year>` | add/replace a history year (`{"picks": {team: pick}}`) |
+| DELETE | `/api/history/<year>` | remove a history year |
 
 ## Structure
 ```
@@ -91,6 +103,6 @@ functions.py    3-2-1 rules and the draw
 validation.py   request validation (bad input → JSON 400)
 templates/      index.html
 static/         css/style.css, js/app.js
-tests/          unittest suite (52 tests)
+tests/          unittest suite (67 tests)
 data/users/     created at runtime, git-ignored
 ```
