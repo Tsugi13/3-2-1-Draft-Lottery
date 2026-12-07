@@ -24,6 +24,8 @@ class AtCapacity(HTTPException):
 
 def create_app(data_dir=None, max_users=None, retention_days=None):
     app = Flask(__name__)
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024          # requests are tiny; reject anything bigger
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600 if os.environ.get("FLASK_ENV") == "production" else 0
     app.json.sort_keys = False
