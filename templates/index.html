@@ -125,6 +125,11 @@
 
     <div class="pane-scroll" id="history-body"></div>
 
+    <div class="data-actions">
+      <a class="btn btn-ghost btn-xs" id="btn-export" href="/api/export" download title="Download your drafts and history as a .json file">↓ Export</a>
+      <button class="btn btn-ghost btn-xs" id="btn-import" type="button" title="Load a .json file exported from this app">↑ Import</button>
+    </div>
+
     <div class="profile-note" title="Your data is saved in a private file on the server, found through a cookie in this browser.">
       <span class="profile-dot" aria-hidden="true"></span>
       Profile <code id="profile-id">········</code> · saved automatically
@@ -151,6 +156,34 @@
     </div>
   </div>
 </div>
+
+<!-- IMPORT -->
+<div class="overlay" id="import-overlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="import-title">
+    <div class="modal-head">
+      <h3 id="import-title">Import data</h3>
+      <button class="btn btn-ghost btn-xs" id="import-x" type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field-label" for="import-file">JSON file</label>
+      <input class="input" id="import-file" type="file" accept=".json,application/json">
+      <div class="import-summary" id="import-summary" hidden></div>
+      <p class="import-error" id="import-error" role="alert"></p>
+
+      <div class="field-label" style="margin-top:18px">How to import</div>
+      <label class="choice"><input type="radio" name="import-mode" value="merge" checked>
+        <span><b>Merge</b> into what I have. Years that are in both are overwritten by the file.</span></label>
+      <label class="choice"><input type="radio" name="import-mode" value="replace">
+        <span><b>Replace everything</b> I have with the contents of the file.</span></label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" id="import-cancel" type="button">Cancel</button>
+      <button class="btn btn-solid" id="import-submit" type="button" disabled>Import</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- ADD DRAFT YEAR -->
 <div class="overlay" id="year-overlay">
