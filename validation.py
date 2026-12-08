@@ -1,6 +1,10 @@
 """Request validation — nothing from the client reaches the lottery logic unchecked."""
 import re
 
+APP_NAME = "nba-3-2-1-draft-lottery"
+MAX_DRAFT_YEARS = 20
+ZONES = ("relegation", "mid", "playin")
+
 _INT_RE = re.compile(r"^-?\d+$")
 
 
@@ -109,3 +113,130 @@ def parse_history(raw):
         history.append({"year": year, "picks": picks})
 
     return sorted(history, key=lambda h: -h["year"])
+
+
+# ── Import / export ──────────────────────────────────────────────────────────
+# A file picked by the user is untrusted: every field is checked and re-built from known keys,
+# so nothing unexpected is stored (and later shown in the page).
+def _name(v, label, max_len=60):
+    v = v.strip() if isinstance(v, str) else ""
+    if not v or len(v) > max_len:
+        raise ValidationError(f"{label} must be text up to {max_len} characters")
+    return v
+
+
+def _int_in(v, lo, hi, label):
+    n = _to_int(v)
+    if n is None or not lo <= n <= hi:
+        raise ValidationError(f"{label} must be a whole number from {lo} to {hi}")
+    return n
+
+
+def _note(v, label):
+    if v is None:
+        return None
+    if not isinstance(v, str) or len(v) > 300:
+        raise ValidationError(f"{label} must be text up to 300 characters")
+    return v
+
+
+def parse_standings(raw):
+    if not isinstance(raw, dict):
+        raise ValidationError("standings must be an object")
+    return {"teams": parse_teams(raw.get("teams")), "loser_7v8": parse_losers(raw.get("loser_7v8"))}
+
+
+def parse_last_draw(raw):
+    if not isinstance(raw, dict):
+        raise ValidationError("last_draw must be an object")
+    year = parse_year_value(raw.get("year"))
+    drawn_at = raw.get("drawn_at")
+    results_raw = raw.get("results")
+    if not isinstance(results_raw, list) or not 1 <= len(results_raw) <= 30:
+        raise ValidationError("last_draw.results must be a list of 1 to 30 picks")
+
+    results, teams, picks = [], set(), set()
+    for i, r in enumerate(results_raw):
+        label = f"last_draw.results[{i}]"
+        if not isinstance(r, dict):
+            raise ValidationError(f"{label} must be an object")
+        team = _name(r.get("team"), f"{label}.team")
+        pick = _int_in(r.get("pick"), 1, 30, f"{label}.pick")
+        if team in teams or pick in picks:
+            raise ValidationError(f"{label}: duplicate team or pick")
+        teams.add(team)
+        picks.add(pick)
+        if r.get("conf") not in ("E", "W"):
+            raise ValidationError(f'{label}.conf must be "E" or "W"')
+        if r.get("zone") not in ZONES:
+            raise ValidationError(f"{label}.zone is invalid")
+        c = r.get("constraint") or {}
+        if not isinstance(c, dict) or not isinstance(c.get("blocked", False), bool):
+            raise ValidationError(f"{label}.constraint is invalid")
+        results.append({
+            "pick": pick,
+            "team": team,
+            "balls": _int_in(r.get("balls"), 1, 3, f"{label}.balls"),
+            "wins": _int_in(r.get("wins"), 0, 82, f"{label}.wins"),
+            "conf": r["conf"],
+            "seed": _int_in(r.get("seed"), 1, 15, f"{label}.seed"),
+            "zone": r["zone"],
+            "constraint": {
+                "blocked": c.get("blocked", False),
+                "reason": _note(c.get("reason"), f"{label}.constraint.reason"),
+                "warning": _note(c.get("warning"), f"{label}.constraint.warning"),
+            },
+        })
+    return {"year": year, "drawn_at": drawn_at[:40] if isinstance(drawn_at, str) else None, "results": results}
+
+
+def parse_drafts(raw):
+    """{"2027": {"standings": ..., "last_draw": ...}} -> {2027: {...}} with everything validated."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValidationError("drafts must be an object keyed by year")
+    if len(raw) > MAX_DRAFT_YEARS:
+        raise ValidationError(f"A profile can keep up to {MAX_DRAFT_YEARS} draft years (this file has {len(raw)}).")
+    out = {}
+    for key, d in raw.items():
+        try:
+            year = parse_year_value(key)
+            if year in out:
+                raise ValidationError("duplicate draft year")
+            if not isinstance(d, dict):
+                raise ValidationError("must be an object")
+            standings, last = d.get("standings"), d.get("last_draw")
+            out[year] = {
+                "standings": parse_standings(standings) if standings else None,
+                "last_draw": parse_last_draw(last) if last else None,
+            }
+        except ValidationError as err:
+            raise ValidationError(f"drafts[{key}]: {err.message}") from None
+    return out
+
+
+def parse_import(raw, default_year):
+    """
+    Accepts an export from this app, the raw per-user file the server keeps, or a file from the
+    older single-year format. Returns {"drafts": {year: {...}}, "history": [...], "active_year": int|None}.
+    """
+    if not isinstance(raw, dict):
+        raise ValidationError("The file must contain a JSON object.")
+    if raw.get("app") not in (None, APP_NAME):
+        raise ValidationError("This file wasn't exported from this app.")
+    if not any(k in raw for k in ("drafts", "history", "standings", "last_draw")):
+        raise ValidationError("This doesn't look like a Draft Lottery export.")
+
+    if "drafts" in raw:
+        drafts_raw = raw["drafts"]
+    elif raw.get("standings") or raw.get("last_draw"):          # older single-year file
+        last = raw.get("last_draw")
+        year = _to_int(last.get("year")) if isinstance(last, dict) else None
+        drafts_raw = {str(year or default_year): {"standings": raw.get("standings"), "last_draw": last}}
+    else:
+        drafts_raw = None
+
+    drafts = parse_drafts(drafts_raw)
+    active = _to_int(raw.get("active_year"))
+    return {"drafts": drafts, "history": parse_history(raw.get("history")), "active_year": active if active in drafts else None}

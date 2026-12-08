@@ -66,6 +66,20 @@ browser ── cookie "lottery_key" = random 256-bit token ──▶ server
 - **No cookies, no saving.** If the browser blocks cookies the page shows an error instead of silently creating
   a profile per request.
 
+### Export and import
+The **↓ Export** and **↑ Import** buttons (bottom of the History pane) let anyone back up their profile, move it to
+another browser or device, or share it. Export downloads one `.json` file with all draft years (standings and
+draws) and the history. It never contains the cookie key.
+
+Import shows a preview of the file first, then offers:
+- **Merge**: adds the file to what you have; years that exist in both are overwritten by the file.
+- **Replace everything**: your current data is discarded (asks to confirm).
+
+The import accepts exports from this app, the raw `data/users/<hash>.json` file the server keeps, and files from the
+older single-year version. A file is untrusted input: it is validated field by field (types, ranges, sizes, limits)
+and rebuilt from known keys only, so unknown fields are dropped and a rejected file changes nothing. Files up to
+1 MB are accepted; every other endpoint keeps a 64 KB limit.
+
 ### Settings (environment variables)
 | Variable | Default | Meaning |
 |---|---|---|
@@ -85,6 +99,8 @@ browser ── cookie "lottery_key" = random 256-bit token ──▶ server
 ## API
 | Method | Path | |
 |---|---|---|
+| GET | `/api/export` | download the profile as a `.json` attachment |
+| POST | `/api/import` | `{"mode": "merge"\|"replace", "data": <file contents>, "dry_run": bool}`; `dry_run` validates and previews without saving |
 | GET | `/api/state[?year=Y]` | one draft year: standings + pool, last draw, plus the year list, history and profile label (read-only) |
 | PUT | `/api/active-year` | `{"year": Y}` open a draft year, creating it if new; remembered across visits |
 | DELETE | `/api/years/<year>` | remove a draft year (history is kept; the last one can't be removed) |
@@ -103,6 +119,6 @@ functions.py    3-2-1 rules and the draw
 validation.py   request validation (bad input → JSON 400)
 templates/      index.html
 static/         css/style.css, js/app.js
-tests/          unittest suite (67 tests)
+tests/          unittest suite (89 tests)
 data/users/     created at runtime, git-ignored
 ```

@@ -1,19 +1,23 @@
+import copy
+import json
 import os
 from datetime import datetime, timezone
 
-from flask import Flask, g, jsonify, render_template, request
+from flask import Flask, Response, abort, g, jsonify, render_template, request
 from flask_compress import Compress
 from werkzeug.exceptions import HTTPException, NotFound
 
 import functions as fn
-from storage import StoreFullError, UserStore, is_valid_key, new_key, short_id
-from validation import (ValidationError, parse_history, parse_losers, parse_picks,
-                        parse_teams, parse_year_value)
+from storage import SCHEMA_VERSION, StoreFullError, UserStore, is_valid_key, new_key, short_id
+from validation import (APP_NAME, MAX_DRAFT_YEARS, ValidationError, parse_history, parse_import,
+                        parse_last_draw, parse_losers, parse_picks, parse_standings, parse_teams,
+                        parse_year_value)
 
 COOKIE_NAME = "lottery_key"
 COOKIE_MAX_AGE = 365 * 24 * 3600
 MAX_HISTORY_YEARS = 50
-MAX_DRAFT_YEARS = 20
+SMALL_BODY_LIMIT = 64 * 1024          # every endpoint except /api/import
+IMPORT_MAX_BYTES = 1024 * 1024        # a full 20-year profile is roughly 200 KB
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -26,7 +30,7 @@ def create_app(data_dir=None, max_users=None, retention_days=None):
     app = Flask(__name__)
     from werkzeug.middleware.proxy_fix import ProxyFix
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
-    app.config["MAX_CONTENT_LENGTH"] = 64 * 1024          # requests are tiny; reject anything bigger
+    app.config["MAX_CONTENT_LENGTH"] = IMPORT_MAX_BYTES
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600 if os.environ.get("FLASK_ENV") == "production" else 0
     app.json.sort_keys = False
     Compress(app)
@@ -48,6 +52,9 @@ def create_app(data_dir=None, max_users=None, retention_days=None):
         key = request.cookies.get(COOKIE_NAME)
         g.key_is_new = not is_valid_key(key)       # missing, malformed or forged-looking → issue a fresh one
         g.user_key = new_key() if g.key_is_new else key
+        if request.path.startswith("/api/") and request.path != "/api/import" \
+                and (request.content_length or 0) > SMALL_BODY_LIMIT:
+            abort(413)
 
     @app.after_request
     def set_key_cookie(resp):
@@ -284,6 +291,106 @@ def create_app(data_dir=None, max_users=None, retention_days=None):
         record = store.update(g.user_key, lambda r: r.update(
             history=[h for h in saved_history(r) if h["year"] != year]), create=False)
         return jsonify(history_payload(saved_history(record)))
+
+    # ── API: export / import the profile as a .json file ─────────────────────
+    def export_payload(record):
+        """The user's data as a portable file: no key, no internal timestamps, damaged pieces dropped."""
+        drafts = {}
+        for key, d in sorted(drafts_of(record).items()):
+            if not str(key).isdigit() or not isinstance(d, dict):
+                continue
+            entry = {"standings": None, "last_draw": None}
+            for field, parse in (("standings", parse_standings), ("last_draw", parse_last_draw)):
+                try:
+                    entry[field] = parse(d[field]) if d.get(field) else None
+                except ValidationError:
+                    pass
+            drafts[str(int(key))] = entry
+        active = record.get("active_year")
+        return {
+            "app": APP_NAME,
+            "schema": SCHEMA_VERSION,
+            "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "active_year": active if isinstance(active, int) else None,
+            "drafts": drafts,
+            "history": saved_history(record),
+        }
+
+    @app.get("/api/export")
+    def api_export():
+        body = json.dumps(export_payload(store.load(g.user_key)), indent=2, ensure_ascii=False)
+        return Response(body, mimetype="application/json", headers={
+            "Content-Disposition": f'attachment; filename="draft-lottery-{datetime.now(timezone.utc):%Y-%m-%d}.json"',
+            "Cache-Control": "no-store",
+        })
+
+    def prepare_import(raw):
+        imported = parse_import(raw, fn.default_draft_year())
+        for d in imported["drafts"].values():                   # settle a 7v8 loser that no longer fits the standings
+            if d["standings"]:
+                d["standings"]["loser_7v8"] = fn.analyze(d["standings"]["teams"], d["standings"]["loser_7v8"])["loser_7v8"]
+        return imported
+
+    def stored_draft_years(record):
+        return sorted(int(k) for k in drafts_of(record) if str(k).isdigit())
+
+    def apply_import(record, imported, mode):
+        if mode == "replace":
+            drafts = dict(imported["drafts"])
+            history = list(imported["history"])
+            record["active_year"] = imported["active_year"]
+        else:                                                    # merge: the file wins for years in both
+            materialize(record)                                  # keep the implicit default year the user may be on
+            drafts = {int(k): v for k, v in drafts_of(record).items() if str(k).isdigit()}
+            drafts.update(imported["drafts"])
+            by_year = {h["year"]: h for h in saved_history(record)}
+            by_year.update({h["year"]: h for h in imported["history"]})
+            history = list(by_year.values())
+            if len(drafts) > MAX_DRAFT_YEARS:
+                raise ValidationError(f"Merging would give you {len(drafts)} draft years; the limit is "
+                                      f"{MAX_DRAFT_YEARS}. Remove some first, or use Replace.")
+            if len(history) > MAX_HISTORY_YEARS:
+                raise ValidationError(f"Merging would give you {len(history)} history years; the limit is "
+                                      f"{MAX_HISTORY_YEARS}. Remove some first, or use Replace.")
+        record["drafts"] = {str(y): drafts[y] for y in sorted(drafts)}
+        record["history"] = sorted(history, key=lambda h: -h["year"])
+
+    def import_summary(record, imported, mode):
+        have_drafts = stored_draft_years(record)
+        have_history = sorted(h["year"] for h in saved_history(record))
+        in_drafts = sorted(imported["drafts"])
+        in_history = sorted(h["year"] for h in imported["history"])
+        replace = mode == "replace"
+        return {
+            "draft_years": in_drafts,
+            "history_years": in_history,
+            "draws": [y for y in in_drafts if imported["drafts"][y]["last_draw"]],
+            # what the import overwrites (merge) or throws away (replace)
+            "affects": {
+                "draft_years": have_drafts if replace else [y for y in in_drafts if y in have_drafts],
+                "history_years": have_history if replace else [y for y in in_history if y in have_history],
+            },
+        }
+
+    @app.post("/api/import")
+    def api_import():
+        """
+        {"mode": "merge"|"replace", "data": <file contents>, "dry_run": bool}
+        dry_run validates the file and reports what would change without writing anything.
+        """
+        require_cookie()
+        body = json_body()
+        mode = body.get("mode", "merge")
+        if mode not in ("merge", "replace"):
+            raise ValidationError('mode must be "merge" or "replace"')
+        imported = prepare_import(body.get("data"))
+        record = store.load(g.user_key)
+        summary = import_summary(record, imported, mode)
+        if body.get("dry_run") is True:
+            apply_import(copy.deepcopy(record), imported, mode)      # surfaces limit errors, writes nothing
+            return jsonify({"dry_run": True, "mode": mode, "summary": summary})
+        record = write(lambda r: apply_import(r, imported, mode))
+        return jsonify({**state_payload(record, active_year_of(record, years_of(record))), "imported": summary})
 
     # ── errors ───────────────────────────────────────────────────────────────
     @app.errorhandler(ValidationError)

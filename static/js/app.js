@@ -432,6 +432,109 @@ $('#history-body').addEventListener('click', (e) => {
   if (del) changeHistory(`/api/history/${+del.dataset.del}`, 'DELETE');
 });
 
+/* ── Export / import (the profile as a .json file) ──────── */
+const toastEl = $('#toast');
+let toastTimer;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 4500);
+}
+
+$('#btn-export').addEventListener('click', async (e) => {
+  e.preventDefault();
+  await saving;                                // make sure the latest edit is on the server before it's exported
+  window.location.assign('/api/export');       // the server answers with an attachment, so the page stays put
+});
+
+const importOverlay = $('#import-overlay');
+const IMPORT_MAX_BYTES = 1024 * 1024;
+let importData = null;
+let previewReq = 0;
+const importMode = () => $('input[name="import-mode"]:checked').value;
+const list = (ys) => (ys.length ? ys.join(', ') : 'none');
+
+function setImportError(msg) {
+  $('#import-error').textContent = msg || '';
+  if (msg) { $('#import-summary').hidden = true; $('#import-submit').disabled = true; }
+}
+
+function openImportModal() {
+  importData = null;
+  $('#import-file').value = '';
+  $('#import-summary').hidden = true;
+  $('input[name="import-mode"][value="merge"]').checked = true;
+  setImportError('');
+  $('#import-submit').disabled = true;
+  importOverlay.classList.add('open');
+  $('#import-file').focus();
+}
+const closeImportModal = () => importOverlay.classList.remove('open');
+
+/** Ask the server to validate the file and say what would change. Nothing is saved yet. */
+async function previewImport() {
+  if (!importData) return;
+  const id = ++previewReq;
+  const mode = importMode();
+  $('#import-submit').disabled = true;
+  setImportError('');
+  try {
+    const { summary: s } = await api('/api/import', 'POST', { mode, data: importData, dry_run: true });
+    if (id !== previewReq) return;
+    const affected = s.affects.draft_years.length || s.affects.history_years.length;
+    const warn = !affected ? '' : mode === 'replace'
+      ? `Everything you have now will be removed (draft years: ${esc(list(s.affects.draft_years))}; history: ${esc(list(s.affects.history_years))}).`
+      : `These will be overwritten by the file (draft years: ${esc(list(s.affects.draft_years))}; history: ${esc(list(s.affects.history_years))}).`;
+    const box = $('#import-summary');
+    box.innerHTML = `<dl>
+      <dt>Draft years in the file</dt><dd>${esc(list(s.draft_years))}</dd>
+      <dt>Saved draws</dt><dd>${esc(list(s.draws))}</dd>
+      <dt>History</dt><dd>${esc(list(s.history_years))}</dd></dl>${warn ? `<div class="import-warn">${warn}</div>` : ''}`;
+    box.hidden = false;
+    $('#import-submit').disabled = false;
+  } catch (err) {
+    if (id === previewReq) setImportError(err.message);
+  }
+}
+
+$('#import-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  importData = null;
+  previewReq++;
+  setImportError('');
+  $('#import-summary').hidden = true;
+  $('#import-submit').disabled = true;
+  if (!file) return;
+  if (file.size > IMPORT_MAX_BYTES) return setImportError('That file is too large (1 MB maximum).');
+  try { importData = JSON.parse(await file.text()); }
+  catch { return setImportError("That file isn't valid JSON."); }
+  previewImport();
+});
+$$('input[name="import-mode"]').forEach((r) => r.addEventListener('change', previewImport));
+
+async function submitImport() {
+  if (!importData || $('#import-submit').disabled) return;
+  const mode = importMode();
+  if (mode === 'replace' && !confirm('Replace ALL your current data with this file? This cannot be undone.')) return;
+  $('#import-submit').disabled = true;
+  try {
+    await saving;                              // don't let a pending edit land on top of the import
+    const state = await api('/api/import', 'POST', { mode, data: importData });
+    applyState(state);
+    closeImportModal();
+    const n = state.imported;
+    toast(`Imported ${n.draft_years.length} draft year${n.draft_years.length === 1 ? '' : 's'} and ${n.history_years.length} history year${n.history_years.length === 1 ? '' : 's'}.`);
+  } catch (err) {
+    setImportError(err.message);
+  }
+}
+$('#btn-import').addEventListener('click', openImportModal);
+$('#import-x').addEventListener('click', closeImportModal);
+$('#import-cancel').addEventListener('click', closeImportModal);
+$('#import-submit').addEventListener('click', submitImport);
+importOverlay.addEventListener('click', (e) => { if (e.target === importOverlay) closeImportModal(); });
+
 /* ── Modal ─────────────────────────────────────────────── */
 const overlay = $('#modal-overlay');
 
@@ -465,7 +568,7 @@ $('#modal-x').addEventListener('click', closeModal);
 $('#modal-cancel').addEventListener('click', closeModal);
 $('#modal-submit').addEventListener('click', submitModal);
 overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeYearModal(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeYearModal(); closeImportModal(); } });
 
 /* ── Go ────────────────────────────────────────────────── */
 init();
